@@ -1,0 +1,68 @@
+{
+  "entity": {
+    "sensor": {
+      "job": {
+        "default": "mdi:broom",
+        "state": {
+          "due": "mdi:alert-circle-outline",
+          "soon": "mdi:clock-outline",
+          "done": "mdi:check-circle-outline"
+        }
+      },
+      "room_project": {
+        "default": "mdi:home-search-outline",
+        "state": {
+          "active": "mdi:home-clock-outline",
+          "planning": "mdi:clipboard-list-outline"
+        }
+      }
+    },
+    "button": {
+      "done": {
+        "default": "mdi:check"
+      }
+    },
+    "select": {
+      "room": {
+        "default": "mdi:floor-plan"
+      }
+    },
+    "todo": {
+      "room_project_list": {
+        "default": "mdi:format-list-checks"
+      }
+    }
+  },
+  "services": {
+    "add_job": {
+      "service": "mdi:plus"
+    },
+    "update_job": {
+      "service": "mdi:pencil"
+    },
+    "remove_job": {
+      "service": "mdi:delete"
+    },
+    "complete_job": {
+      "service": "mdi:check"
+    },
+    "set_room": {
+      "service": "mdi:floor-plan"
+    },
+    "add_room_task": {
+      "service": "mdi:plus"
+    },
+    "remove_room_task": {
+      "service": "mdi:delete"
+    },
+    "set_room_task": {
+      "service": "mdi:checkbox-marked-outline"
+    },
+    "start_room_project": {
+      "service": "mdi:play"
+    },
+    "finish_room_project": {
+      "service": "mdi:flag-checkered"
+    }
+  }
+}

@@ -1,0 +1,105 @@
+add_job:
+  fields:
+    name:
+      required: true
+      example: "Change the sheets"
+      selector:
+        text:
+    every_days:
+      required: true
+      example: "7"
+      selector:
+        number:
+          min: 1
+          max: 3650
+          mode: box
+          unit_of_measurement: days
+    room:
+      selector:
+        area:
+    owner:
+      selector:
+        entity:
+          domain: person
+    last_done:
+      selector:
+        datetime:
+update_job:
+  fields:
+    job:
+      required: true
+      example: "Change the sheets"
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    every_days:
+      selector:
+        number:
+          min: 1
+          max: 3650
+          mode: box
+          unit_of_measurement: days
+    room:
+      selector:
+        area:
+    owner:
+      selector:
+        entity:
+          domain: person
+remove_job:
+  fields:
+    job:
+      required: true
+      selector:
+        text:
+complete_job:
+  fields:
+    job:
+      required: true
+      example: "Change the sheets"
+      selector:
+        text:
+set_room:
+  fields:
+    room:
+      selector:
+        area:
+add_room_task:
+  fields:
+    name:
+      required: true
+      example: "Sort the linen cupboard"
+      selector:
+        text:
+remove_room_task:
+  fields:
+    task:
+      required: true
+      selector:
+        text:
+set_room_task:
+  fields:
+    task:
+      required: true
+      selector:
+        text:
+    done:
+      selector:
+        boolean:
+start_room_project:
+  fields:
+    days:
+      example: "14"
+      selector:
+        number:
+          min: 1
+          max: 90
+          mode: box
+          unit_of_measurement: days
+finish_room_project:
+  fields:
+    next:
+      selector:
+        boolean:

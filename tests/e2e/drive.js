@@ -1,0 +1,96 @@
+// Drives the jobs card against a live HA. Usage: node drive.js BASE TOKEN OUTDIR CARD_JS
+const { chromium } = require("playwright");
+const fs = require("fs");
+const path = require("path");
+const [base, token, out, cardJs] = process.argv.slice(2);
+
+(async () => {
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 400, height: 860 }, deviceScaleFactor: 2, hasTouch: true });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && errors.push(m.text()));
+  await page.goto(base + "/api/");
+  await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width">
+    <style>body{margin:0;padding:8px;background:#f3f4f6;font-family:Roboto,system-ui,sans-serif;
+      --primary-color:#03a9f4;--card-background-color:#fff;--secondary-background-color:#eef1f4;
+      --primary-text-color:#212121;--secondary-text-color:#727272;--divider-color:#e0e0e0;--success-color:#43a047;--error-color:#db4437;--warning-color:#f59e0b}
+      ha-card{display:block;background:var(--card-background-color);border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.15)}</style>
+    </head><body></body></html>`);
+  await page.addScriptTag({ content: fs.readFileSync(path.join(__dirname, "hass_shim.js"), "utf8") });
+  await page.addScriptTag({ content: fs.readFileSync(cardJs, "utf8") });
+  await page.evaluate(async ([b, t]) => {
+    const card = document.createElement("household-management-card");
+    card.setConfig({});
+    card.hass = await window.makeHass(b, t);
+    document.body.appendChild(card);
+  }, [base, token]);
+
+  const card = page.locator("household-management-card");
+  const shot = async (name) => {
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: path.join(out, name + ".png"), fullPage: true });
+  };
+  const text = () => card.evaluate((el) => el.shadowRoot.textContent);
+  const click = async (sel) => {
+    await card.locator(sel).first().click();
+    await page.waitForTimeout(250);
+  };
+  const expect = async (re, label) => {
+    for (let i = 0; i < 40; i++) {
+      if (re.test(await text())) return;
+      await page.waitForTimeout(100);
+    }
+    throw new Error(`Expected ${re} (${label}). Card says: ${(await text()).slice(0, 600)}`);
+  };
+  const row = (name) => card.locator(".row", { hasText: name });
+
+  await expect(/Due now/, "loaded");
+  await expect(/1 day overdue/, "sheets overdue");
+  await expect(/Coming up/, "coming up");
+  const injected = await card.evaluate((el) => !!el.shadowRoot.querySelector("#body b"));
+  if (injected) throw new Error("HTML injection: a job name rendered as markup");
+  await shot("1-jobs");
+
+  // Tick a due job off.
+  await row("Change the sheets").locator("[data-action=done]").click();
+  await expect(/Change the sheets · next/, "done toast");
+
+  // Add a job in a room, every fortnight.
+  await click("[data-action=new-job]");
+  await expect(/New job/, "job sheet");
+  await card.locator("#f-name").fill("Vacuum the couch");
+  await card.locator("#f-every").selectOption("14");
+  await card.locator("#f-room").selectOption({ label: "Lounge" });
+  await shot("2-new-job");
+  await click("#dlg [data-action=save-job]");
+  await expect(/Added Vacuum the couch/, "job added");
+
+  // Room project: start on the suggested room, plan, start, lock, finish.
+  await expect(/Start on the Bathroom/, "suggests a room");
+  await card.locator("select[data-change=pick-room]").selectOption({ label: "Lounge" });
+  await expect(/Planning/, "planning");
+  for (const t of ["Wipe the skirting boards", "Wash the cushion covers"]) {
+    await card.locator("#task-name").fill(t);
+    await card.locator("#task-name").press("Enter");
+    await expect(new RegExp(t), "task added");
+  }
+  await shot("3-room-planning");
+  await click("[data-action=start]");
+  await expect(/list locked/, "started");
+  await expect(/0\/2/, "progress");
+  if (await card.locator("#task-name").count()) throw new Error("add box still shown on a locked list");
+  await card.locator(".room .tick").first().click();
+  await expect(/1\/2/, "ticked");
+  await shot("4-room-active");
+  await card.locator(".room .tick").nth(1).click();
+  await expect(/Lounge done/, "room finished");
+  await expect(/Start on the|Planning/, "moved on");
+  await shot("5-next-room");
+
+  console.log(JSON.stringify({ ok: true, errors }));
+  await browser.close();
+})().catch((e) => {
+  console.log(JSON.stringify({ ok: false, error: String(e && e.stack || e) }));
+  process.exit(1);
+});

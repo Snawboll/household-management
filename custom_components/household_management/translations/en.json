@@ -1,0 +1,188 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Household Management",
+        "description": "Regular household jobs, and a room-by-room tidy-up project.",
+        "data": {
+          "name": "Name"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Household Management is already set up."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "job": {
+        "state": {
+          "due": "Due",
+          "soon": "Due soon",
+          "done": "Done"
+        }
+      },
+      "room_project": {
+        "name": "Room project",
+        "state": {
+          "none": "No room",
+          "planning": "Planning",
+          "active": "Under way"
+        }
+      }
+    },
+    "button": {
+      "done": {
+        "name": "Done"
+      }
+    },
+    "select": {
+      "room": {
+        "name": "Room project room"
+      }
+    },
+    "todo": {
+      "room_project_list": {
+        "name": "Room project"
+      }
+    }
+  },
+  "services": {
+    "add_job": {
+      "name": "Add job",
+      "description": "Add a regular household job. It's due straight away unless you say when it was last done.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "What the job is, e.g. Change the sheets."
+        },
+        "every_days": {
+          "name": "Every (days)",
+          "description": "How many days after it's done it's due again."
+        },
+        "room": {
+          "name": "Room",
+          "description": "The room (Home Assistant area), by name or id."
+        },
+        "owner": {
+          "name": "Owner",
+          "description": "Who usually does it (a person)."
+        },
+        "last_done": {
+          "name": "Last done",
+          "description": "When it was last done, so it isn't due straight away."
+        }
+      }
+    },
+    "update_job": {
+      "name": "Update job",
+      "description": "Change a job's name, how often, room or owner.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "The job's name or id."
+        },
+        "name": {
+          "name": "New name",
+          "description": "A new name."
+        },
+        "every_days": {
+          "name": "Every (days)",
+          "description": "How many days after it's done it's due again."
+        },
+        "room": {
+          "name": "Room",
+          "description": "The room (area); empty for none."
+        },
+        "owner": {
+          "name": "Owner",
+          "description": "Who usually does it; empty for nobody."
+        }
+      }
+    },
+    "remove_job": {
+      "name": "Remove job",
+      "description": "Delete a job and its device.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "The job's name or id."
+        }
+      }
+    },
+    "complete_job": {
+      "name": "Complete job",
+      "description": "Mark a job done now. Its next due date counts from today.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "The job's name or id."
+        }
+      }
+    },
+    "set_room": {
+      "name": "Set room project room",
+      "description": "Plan a room project for a room. Leave the room out for the one done longest ago. Any unfinished project is put aside for its room's next turn.",
+      "fields": {
+        "room": {
+          "name": "Room",
+          "description": "The room (area), by name or id."
+        }
+      }
+    },
+    "add_room_task": {
+      "name": "Add room task",
+      "description": "Add a task to the room project while it's being planned.",
+      "fields": {
+        "name": {
+          "name": "Task",
+          "description": "The task, e.g. Sort the linen cupboard."
+        }
+      }
+    },
+    "remove_room_task": {
+      "name": "Remove room task",
+      "description": "Remove a task while the room project is being planned.",
+      "fields": {
+        "task": {
+          "name": "Task",
+          "description": "The task's name or id."
+        }
+      }
+    },
+    "set_room_task": {
+      "name": "Tick room task",
+      "description": "Tick (or untick) a room project task. Ticking the last one finishes the room.",
+      "fields": {
+        "task": {
+          "name": "Task",
+          "description": "The task's name or id."
+        },
+        "done": {
+          "name": "Done",
+          "description": "Untick with false."
+        }
+      }
+    },
+    "start_room_project": {
+      "name": "Start room project",
+      "description": "Lock the room's list and set a deadline. No tasks can be added until it's finished.",
+      "fields": {
+        "days": {
+          "name": "Days",
+          "description": "How long to give it (default 14)."
+        }
+      }
+    },
+    "finish_room_project": {
+      "name": "Finish room project",
+      "description": "Close this room (finished or skipped). Unfinished tasks are kept for its next turn.",
+      "fields": {
+        "next": {
+          "name": "Next room",
+          "description": "Move on to the room done longest ago (default yes)."
+        }
+      }
+    }
+  }
+}
