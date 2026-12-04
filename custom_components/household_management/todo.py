@@ -1,7 +1,8 @@
-"""The room project's task list as a standard to-do list (BR-ROOM-03).
+"""The room project as a standard to-do list.
 
-Adding and deleting work only while planning; once the project is started the
-list is locked and can only be ticked off.
+While planning, adding an item adds it to the room's list and picks it; deleting
+unpicks it. Once started the project can't change: items can only be ticked, and
+anything added goes on the room's list for its next turn (BR-ROOM-02/04).
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ class RoomProjectList(ProjectEntity, TodoListEntity):
 
     @property
     def todo_items(self) -> list[TodoItem]:
-        project = self.model.project
+        project = self.model.describe_project()
         if project is None:
             return []
         return [
@@ -50,15 +51,15 @@ class RoomProjectList(ProjectEntity, TodoListEntity):
         return person_for_user(self.hass, self._context.user_id if self._context else None)
 
     async def async_create_todo_item(self, item: TodoItem) -> None:
-        self.manager.run(lambda m: m.add_task(item.summary or ""))
+        self.manager.run(lambda m: m.add_room_task(None, item.summary or ""))
 
     async def async_update_todo_item(self, item: TodoItem) -> None:
         by = self._by()
 
         def apply(m) -> None:
-            task = m._require_task(item.uid)
+            task = m.require_room_task(item.uid)
             if item.summary and item.summary != task["name"]:
-                m.rename_task(item.uid, item.summary)
+                m.rename_room_task(item.uid, item.summary)
             if item.status is not None:
                 m.set_task_done(item.uid, item.status == TodoItemStatus.COMPLETED, by)
 
@@ -67,6 +68,6 @@ class RoomProjectList(ProjectEntity, TodoListEntity):
     async def async_delete_todo_items(self, uids: list[str]) -> None:
         def apply(m) -> None:
             for uid in uids:
-                m.remove_task(uid)
+                m.select_task(uid, False)
 
         self.manager.run(apply)

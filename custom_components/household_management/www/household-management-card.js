@@ -1,5 +1,7 @@
 /*
- * Household Management card: jobs due, jobs coming up, and the room project.
+ * Household Management card: regular jobs (due, coming up), and rooms (the room
+ * project, every room's task list, and past rooms). `show: regular` or
+ * `show: rooms` shows one half; the default shows both.
  *
  * Plain web component, no build step and no external imports. It subscribes to
  * `household_management/subscribe` for a live snapshot and changes things only
@@ -9,7 +11,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 
@@ -20,6 +22,11 @@ const fmtDay = (iso) =>
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const dueText = (d) =>
   d < -1 ? `${-d} days overdue` : d === -1 ? "1 day overdue" : d === 0 ? "Due today" : d === 1 ? "Due tomorrow" : `In ${d} days`;
+const ago = (days) =>
+  days === null || days === undefined ? "" : days <= 0 ? "today" : days === 1 ? "yesterday" : days < 14 ? `${days} days ago`
+    : days < 60 ? `${Math.round(days / 7)} weeks ago` : days < 730 ? `${Math.round(days / 30)} months ago` : `${Math.round(days / 365)} years ago`;
+const daysSince = (iso) => (iso ? Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86400000)) : null);
+const lastDone = (t) => (t.last_done ? `Last done ${ago(t.days_since_done ?? daysSince(t.last_done))}` : "Never done");
 const everyText = (n) => (n === 1 ? "Daily" : n === 7 ? "Weekly" : n === 14 ? "Fortnightly" : n % 7 === 0 ? `Every ${n / 7} weeks` : `Every ${n} days`);
 
 const STYLE = `
@@ -64,7 +71,8 @@ const STYLE = `
   .room .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
   .room .btn:not(.primary), .room select { background: var(--card-background-color, #fff); }
   .room .actions select { flex: 1; min-width: 160px; width: auto; }
-  .room .add { display: flex; gap: 8px; margin-top: 6px; }
+  .add { display: flex; gap: 8px; margin-top: 6px; }
+  .add input { flex: 1; }
   .room .add input { background: var(--card-background-color, #fff); }
   .chip { font-size: .75em; padding: 3px 10px; border-radius: 999px; background: var(--card-background-color, #fff); color: var(--secondary-text-color); white-space: nowrap; font-weight: 500; }
   .chip.active { background: var(--primary-color); color: var(--text-primary-color, #fff); }
@@ -84,6 +92,11 @@ const STYLE = `
   .dlg .pair > * { flex: 1; }
   .dlg .li { padding: 6px 2px; border-bottom: 1px solid var(--divider-color); }
   .dlg .li.nd { color: var(--secondary-text-color); }
+  .dlg .li.click { cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
+  .dlg .li .when { margin-left: auto; font-size: .8em; color: var(--secondary-text-color); white-space: nowrap; }
+  .box { width: 32px; height: 32px; border-radius: 8px; border: 2px solid var(--divider-color); display: grid; place-items: center; flex: none; background: var(--card-background-color, #fff); }
+  .box.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .chev { font-size: 1.4em; color: var(--secondary-text-color); padding: 0 6px; }
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #323232; color: #fff; padding: 12px 16px; border-radius: 8px; z-index: 20; max-width: 90vw; }
   .toast[hidden] { display: none; }
 `;
@@ -139,7 +152,7 @@ class HouseholdManagementCard extends HTMLElement {
       <style>${STYLE}</style>
       <ha-card>
         <div class="top"><div class="title" id="title">Jobs</div>
-          <button class="btn small" data-action="new-job">＋ Job</button></div>
+          <button class="btn small" id="new-job" data-action="new-job">＋ Job</button></div>
         <div class="body" id="body"><div class="empty">Loading…</div></div>
       </ha-card>
       <div class="sheet" id="sheet" hidden><div class="dlg" id="dlg"></div></div>
@@ -209,12 +222,18 @@ class HouseholdManagementCard extends HTMLElement {
   _render() {
     const d = this._data;
     if (!d) return;
-    this.shadowRoot.getElementById("title").textContent = this._config?.title || "Jobs";
+    const show = this._config?.show || "all";
+    const regular = show !== "rooms";
+    const rooms = show !== "regular";
+    this.shadowRoot.getElementById("title").textContent = this._config?.title || (rooms && !regular ? "Rooms" : "Jobs");
+    this.shadowRoot.getElementById("new-job").hidden = !regular;
     const due = d.jobs.filter((j) => j.days_until_due <= 0);
     const soon = d.jobs.filter((j) => j.days_until_due > 0 && j.days_until_due <= SOON_DAYS);
     const later = d.jobs.filter((j) => j.days_until_due > SOON_DAYS);
     let html = "";
-    if (!d.jobs.length) {
+    if (!regular) {
+      // rooms only
+    } else if (!d.jobs.length) {
       html += `<div class="empty">No jobs yet. Tap <b>＋ Job</b> to add the first one.</div>`;
     } else {
       html += `<div class="ghead">Due now<span class="count">${due.length}</span></div>`;
@@ -225,8 +244,10 @@ class HouseholdManagementCard extends HTMLElement {
         if (this._showAll) html += later.map((j) => this._jobRow(j)).join("");
       }
     }
-    html += this._roomBlock();
-    html += this._pastRooms();
+    if (rooms) {
+      if (regular) html += `<div class="ghead">Room project</div>`;
+      html += this._roomBlock() + this._roomsList() + this._pastRooms();
+    }
     const body = this.shadowRoot.getElementById("body");
     const typing = body.querySelector("#task-name");
     const draft = typing?.value || "";
@@ -251,53 +272,101 @@ class HouseholdManagementCard extends HTMLElement {
     </div>`;
   }
 
+  // ------------------------------------------------------------- rooms
+
+  _roomName(areaId) {
+    return this._data.areas.find((a) => a.area_id === areaId)?.name || "Room";
+  }
+
+  _roomTasks(areaId) {
+    return this._data.rooms.find((r) => r.area_id === areaId)?.tasks || [];
+  }
+
+  _addBox(placeholder, room) {
+    return `<div class="add"><input id="task-name" placeholder="${esc(placeholder)}" autocomplete="off" enterkeyhint="done" data-enter="add-task" data-room="${esc(room)}">
+      <button class="btn" data-action="add-task" data-room="${esc(room)}">Add</button></div>`;
+  }
+
   _roomBlock() {
     const d = this._data;
     const p = d.project;
     const roomOptions = (selected) =>
       d.areas.map((a) => `<option value="${esc(a.area_id)}" ${a.area_id === selected ? "selected" : ""}>${esc(a.name)}</option>`).join("");
     if (!d.areas.length) {
-      return `<div class="ghead">Room project</div><div class="empty">Add some rooms (areas) in Home Assistant to start a room project.</div>`;
+      return `<div class="empty">Add some rooms (areas) in Home Assistant to start a room project.</div>`;
     }
     if (!p) {
       const next = d.next_room;
-      return `<div class="ghead">Room project</div>
-        <div class="room"><div class="meta">One room at a time: pick a few tidy-up jobs, then do just those.</div>
+      return `<div class="room"><h3>🧹 No room project</h3>
+          <div class="meta">Pick a room, then choose which of its tasks to do this time.</div>
           <div class="actions">
-            ${next ? `<button class="btn primary" data-action="set-room" data-room="${esc(next.area_id)}">Start on the ${esc(next.room)}</button>` : ""}
+            ${next ? `<button class="btn primary" data-action="set-room" data-room="${esc(next.area_id)}">Plan the ${esc(next.room)}</button>` : ""}
             <select data-change="pick-room" aria-label="Choose another room"><option value="">Or choose a room…</option>${roomOptions(null)}</select>
           </div></div>`;
     }
-    const tasks = p.tasks || [];
-    const pct = p.total ? Math.round((p.done_count / p.total) * 100) : 0;
+    const room = p.room || this._roomName(p.area_id);
     if (p.state === "planning") {
-      return `<div class="ghead">Room project</div>
-        <div class="room"><h3>🧹 ${esc(p.room || "Room")}<span class="chip">Planning</span></h3>
-          <div class="meta">Choose the jobs for this room, then start. Once started, the list is locked until it's done.</div>
-          ${tasks.map((t) => `<div class="row"><div class="main" data-action="edit-task" data-id="${esc(t.id)}"><div class="name">${esc(t.name)}</div></div>
-            <button class="x" data-action="remove-task" data-id="${esc(t.id)}" aria-label="Remove ${esc(t.name)}">✕</button></div>`).join("")}
-          <div class="add"><input id="task-name" placeholder="Add a job for this room…" autocomplete="off" enterkeyhint="done" data-enter="add-task">
-            <button class="btn" data-action="add-task">Add</button></div>
+      const picked = new Set(p.tasks.map((t) => t.id));
+      const all = this._roomTasks(p.area_id);
+      return `<div class="room"><h3>🧹 ${esc(room)}<span class="chip">Planning</span></h3>
+          <div class="meta">Pick what to do this time. The ones done longest ago are at the top. Once you start, the project can't change.</div>
+          ${all.length ? all.map((t) => `<div class="row">
+              <button class="box ${picked.has(t.id) ? "on" : ""}" data-action="pick" data-id="${esc(t.id)}" data-on="${picked.has(t.id) ? 1 : 0}" aria-label="${picked.has(t.id) ? "Unpick" : "Pick"} ${esc(t.name)}">${picked.has(t.id) ? "✓" : ""}</button>
+              <div class="main" data-action="edit-task" data-id="${esc(t.id)}"><div class="name">${esc(t.name)}</div>
+                <div class="sub">${esc(lastDone(t))}</div></div></div>`).join("") : `<div class="empty">The ${esc(room)} has no tasks yet. Add some below.</div>`}
+          ${this._addBox(`Add a task to the ${room}…`, p.area_id)}
           <div class="actions">
-            <button class="btn primary" data-action="start" ${tasks.length ? "" : "disabled"}>Start (2 weeks)</button>
-            <select data-change="pick-room" aria-label="Change room">${roomOptions(p.area_id)}</select>
+            <button class="btn primary" data-action="start" ${p.total ? "" : "disabled"}>${p.total ? `Start with ${plural(p.total, "task")}` : "Pick some tasks to start"}</button>
+            <select data-change="pick-room" aria-label="Plan another room">${roomOptions(p.area_id)}</select>
           </div></div>`;
     }
-    const left = p.days_left;
-    const deadline = left === null ? "" : left < 0 ? `${-left} days past the deadline` : left === 0 ? "Deadline today" : `${plural(left, "day")} left`;
-    return `<div class="ghead">Room project</div>
-      <div class="room"><h3>🧹 ${esc(p.room || "Room")}<span class="chip active">${p.done_count}/${p.total}</span></h3>
+    const pct = p.total ? Math.round((p.done_count / p.total) * 100) : 0;
+    return `<div class="room"><h3>🧹 ${esc(room)}<span class="chip active">${p.done_count}/${p.total}</span></h3>
         <div class="bar"><span style="width:${pct}%"></span></div>
-        <div class="meta">${esc(deadline)}${p.deadline ? ` · ${esc(fmtDay(p.deadline))}` : ""} · no new jobs until it's finished · tap a job to edit it</div>
-        ${tasks.map((t) => `<div class="row"><div class="main" data-action="edit-task" data-id="${esc(t.id)}">
-            <div class="name" style="${t.done ? "text-decoration:line-through;opacity:.6" : ""}">${esc(t.name)}${t.done ? this._initials(t.done_by) : ""}</div></div>
+        <div class="meta">Started ${esc(ago(p.days_since_start))}</div>
+        ${p.tasks.map((t) => `<div class="row"><div class="main" data-action="edit-task" data-id="${esc(t.id)}">
+            <div class="name" style="${t.done ? "text-decoration:line-through;opacity:.6" : ""}">${esc(t.name)}${t.done ? this._initials(t.done_by) : ""}</div>
+            <div class="sub">${esc(lastDone(t))}</div></div>
           <button class="tick ${t.done ? "on" : ""}" data-action="task" data-id="${esc(t.id)}" data-done="${t.done ? 1 : 0}" aria-label="${t.done ? "Untick" : "Tick"} ${esc(t.name)}">✓</button></div>`).join("")}
+        ${this._addBox(`Add a task for the ${room}'s next turn…`, p.area_id)}
         <div class="actions"><button class="btn ${p.total && p.done_count === p.total ? "primary" : ""}" data-action="finish">${p.done_count < p.total ? "Finish room early…" : "Finish room…"}</button></div>
       </div>`;
   }
 
+  _roomsList() {
+    // Every room with its list: add to any of them at any time (BR-ROOM-02).
+    const d = this._data;
+    const current = d.project?.area_id;
+    const rooms = d.rooms.filter((r) => r.area_id !== current);
+    if (!rooms.length) return "";
+    return `<div class="ghead">Other rooms<span class="count">${rooms.length}</span></div>` + rooms.map((r) => {
+      const last = r.last_project ? `last done ${ago(daysSince(r.last_project))}` : "never done";
+      return `<div class="row"><div class="main" data-action="room-sheet" data-room="${esc(r.area_id)}">
+          <div class="name">${esc(r.name)}</div>
+          <div class="sub">${esc(plural(r.tasks.length, "task"))} · ${esc(last)}</div></div>
+        <span class="chev">›</span></div>`;
+    }).join("");
+  }
+
+  _roomSheet(areaId) {
+    const d = this._data;
+    const r = d.rooms.find((x) => x.area_id === areaId);
+    if (!r) return;
+    const canPlan = !d.project || d.project.state === "planning";
+    this.shadowRoot.getElementById("dlg").innerHTML = `
+      <h2>🧹 ${esc(r.name)}</h2>
+      <div class="sub">${r.last_project ? `Last room project ${esc(ago(daysSince(r.last_project)))}` : "Never had a room project"} · tap a task to edit it</div>
+      ${r.tasks.map((t) => `<div class="li click" data-action="edit-task" data-id="${esc(t.id)}">${esc(t.name)}<span class="when">${esc(lastDone(t))}</span></div>`).join("") || `<div class="sub">No tasks yet.</div>`}
+      <label for="task-name">Add a task</label>
+      ${this._addBox(`Add a task to the ${r.name}…`, r.area_id)}
+      <div class="row2"><button class="btn" data-action="close">Close</button>
+        ${canPlan ? `<button class="btn primary" data-action="set-room" data-room="${esc(r.area_id)}">Plan this room</button>` : ""}</div>`;
+    this._sheetRoom = areaId;
+    this.shadowRoot.getElementById("sheet").hidden = false;
+  }
+
   _pastRooms() {
-    // BR-ROOM-07: finished rooms, newest first, with what was and wasn't done.
+    // BR-ROOM-06: finished rooms, newest first, with what was and wasn't done.
     const log = this._data.room_log || [];
     if (!log.length) return "";
     let html = `<div class="ghead click" data-action="toggle-past">${this._showPast ? "▾" : "▸"} Past rooms<span class="count">${log.length}</span></div>`;
@@ -315,29 +384,39 @@ class HouseholdManagementCard extends HTMLElement {
   _finishSheet() {
     const p = this._data.project;
     if (!p) return;
+    const room = p.room || this._roomName(p.area_id);
     const done = p.tasks.filter((t) => t.done);
     const notDone = p.tasks.filter((t) => !t.done);
     const nxt = this._data.next_room;
     this.shadowRoot.getElementById("dlg").innerHTML = `
-      <h2>Finish the ${esc(p.room || "room")}?</h2>
+      <h2>Finish the ${esc(room)}?</h2>
       <div class="sub">${nxt ? `Next up: the ${esc(nxt.room)}.` : ""}</div>
-      ${done.length ? `<label>Done</label>${done.map((t) => `<div class="li">✓ ${esc(t.name)}${this._initials(t.done_by)}</div>`).join("")}` : ""}
+      ${done.length ? `<label>Done: their clocks restart today</label>${done.map((t) => `<div class="li">✓ ${esc(t.name)}${this._initials(t.done_by)}</div>`).join("")}` : ""}
       ${notDone.length ? `<label>Not done</label>${notDone.map((t) => `<div class="li nd">✗ ${esc(t.name)}</div>`).join("")}
-        <div class="sub" style="margin-top:8px">These will be marked not done. You'll see them under Past rooms, and they'll be back on the list next time it's the ${esc(p.room || "room")}'s turn.</div>` : ""}
+        <div class="sub" style="margin-top:8px">These will be marked not done and shown under Past rooms. They stay on the ${esc(room)}'s list, still showing when they were last done.</div>` : ""}
       <div class="row2"><button class="btn" data-action="close">Not yet</button>
         <button class="btn primary" data-action="finish-confirm">Finish and move on</button></div>`;
     this.shadowRoot.getElementById("sheet").hidden = false;
   }
 
+  _findRoomTask(id) {
+    for (const r of this._data.rooms) {
+      const t = r.tasks.find((x) => x.id === id);
+      if (t) return { ...t, room: r.name };
+    }
+    return null;
+  }
+
   _taskSheet(t) {
     if (!t) return;
     const p = this._data.project;
+    const locked = p && p.state === "active" && p.tasks.some((x) => x.id === t.id);
     this.shadowRoot.getElementById("dlg").innerHTML = `
-      <h2>Edit job</h2>
-      <div class="sub">${esc(p.room || "Room")} project${p.state === "active" ? " · new jobs can't be added until it's finished, but you can reword or remove this one" : ""}</div>
-      <label for="t-name">Job</label>
+      <h2>Edit task</h2>
+      <div class="sub">${esc(t.room || "")} · ${esc(lastDone(t))}${t.times_done ? ` · done ${plural(t.times_done, "time")}` : ""}${locked ? " · part of the project under way, so it can't be removed until that's finished" : ""}</div>
+      <label for="t-name">Task</label>
       <input id="t-name" value="${esc(t.name)}" data-enter="save-task" data-id="${esc(t.id)}">
-      <div class="row2"><button class="btn danger" data-action="delete-task" data-id="${esc(t.id)}">Remove</button>
+      <div class="row2">${locked ? `<button class="btn" data-action="close">Cancel</button>` : `<button class="btn danger" data-action="delete-task" data-id="${esc(t.id)}">Delete</button>`}
         <button class="btn primary" data-action="save-task" data-id="${esc(t.id)}">Save</button></div>`;
     this.shadowRoot.getElementById("sheet").hidden = false;
     this.shadowRoot.getElementById("t-name").focus();
@@ -347,7 +426,7 @@ class HouseholdManagementCard extends HTMLElement {
     if (!r) return;
     this.shadowRoot.getElementById("dlg").innerHTML = `
       <h2>${esc(r.room || "Room")} · ${esc(fmtDay((r.finished || "").slice(0, 10)))}</h2>
-      <div class="sub">${r.started ? `Started ${esc(fmtDay(r.started.slice(0, 10)))}` : ""}${r.deadline ? ` · deadline ${esc(fmtDay(r.deadline))}` : ""}</div>
+      <div class="sub">${r.started ? `Started ${esc(fmtDay(r.started.slice(0, 10)))}` : ""}</div>
       ${r.done.length ? `<label>Done</label>${r.done.map((d) => `<div class="li">✓ ${esc(d.name)}${this._initials(d.by)}</div>`).join("")}` : ""}
       ${r.not_done.length ? `<label>Not done</label>${r.not_done.map((n) => `<div class="li nd">✗ ${esc(n)}</div>`).join("")}` : ""}
       <div class="row2"><button class="btn" data-action="close">Close</button></div>`;
@@ -394,30 +473,40 @@ class HouseholdManagementCard extends HTMLElement {
       case "close":
         return this._closeSheet();
       case "set-room":
+        this._closeSheet();
         return this._call("set_room", { room: el.dataset.room });
       case "pick-room":
         if (el.value) await this._call("set_room", { room: el.value });
         return;
+      case "pick":
+        return this._call("select_room_task", { task: id, selected: el.dataset.on !== "1" });
       case "add-task": {
-        const name = v("#task-name");
+        const input = el.id === "task-name" ? el : el.parentElement?.querySelector("#task-name");
+        const name = input?.value?.trim();
         if (!name) return;
-        const input = this.shadowRoot.querySelector("#task-name");
-        if (await this._call("add_room_task", { name })) {
-          if (input) input.value = "";
-          this.shadowRoot.querySelector("#task-name")?.focus();
+        const room = el.dataset.room;
+        const inSheet = !!input.closest("#dlg");
+        input.value = ""; // clear first: the live update redraws the box while we wait
+        const r = await this._call("add_room_task", { name, room });
+        if (!r) {
+          const box = inSheet ? this.shadowRoot.querySelector("#dlg #task-name") : this.shadowRoot.querySelector("#body #task-name");
+          if (box && !box.value) box.value = name; // failed: give the text back
+        }
+        if (r) {
+          const p = this._data.project;
+          if (p && p.state === "active" && p.area_id === room) this._toast(`Saved for the ${r.room}'s next turn`);
+          else if (!r.in_project) this._toast(`Added to the ${r.room}`);
+          if (inSheet && this._sheetRoom === room && !this.shadowRoot.getElementById("sheet").hidden) this._roomSheet(room);
+          this.shadowRoot.querySelector(inSheet ? "#dlg #task-name" : "#body #task-name")?.focus();
         }
         return;
       }
-      case "remove-task":
-        return this._call("remove_room_task", { task: id });
       case "start":
-        if (await this._call("start_room_project", { days: 14 })) this._toast("Room started. The list is locked until it's done");
+        if (await this._call("start_room_project")) this._toast("Started. The project's set now: tick things off as you go");
         return;
-      case "task": {
-        const r = await this._call("set_room_task", { task: id, done: el.dataset.done !== "1" });
-        if (r && r.total && r.done_count === r.total) this._toast("All done. Tap Finish room when you're ready to move on");
+      case "task":
+        await this._call("set_room_task", { task: id, done: el.dataset.done !== "1" });
         return;
-      }
       case "finish":
         return this._finishSheet();
       case "finish-confirm": {
@@ -426,22 +515,24 @@ class HouseholdManagementCard extends HTMLElement {
         if (r) this._toast(`🎉 ${r.finished?.room || "Room"} finished${r.project ? ` · next up: the ${r.project.room}` : ""}`);
         return;
       }
+      case "room-sheet":
+        return this._roomSheet(el.dataset.room);
       case "edit-task":
-        return this._taskSheet(this._data.project?.tasks.find((t) => t.id === id));
+        return this._taskSheet(this._findRoomTask(id));
       case "save-task": {
         const name = v("#t-name");
-        if (!name) return this._toast("Give the job a name");
+        if (!name) return this._toast("Give the task a name");
         if (await this._call("rename_room_task", { task: id, name })) this._closeSheet();
         return;
       }
       case "delete-task": {
         if (!el.dataset.sure) {
           el.dataset.sure = "1";
-          el.textContent = "Tap again to remove";
+          el.textContent = "Tap again to delete";
           return;
         }
         this._closeSheet();
-        if (await this._call("remove_room_task", { task: id })) this._toast("Removed");
+        if (await this._call("remove_room_task", { task: id })) this._toast("Deleted");
         return;
       }
       case "toggle-past":

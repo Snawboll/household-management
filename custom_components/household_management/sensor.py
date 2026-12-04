@@ -78,8 +78,8 @@ class RoomProjectSensor(ProjectEntity, SensorEntity):
         return {
             "room": self.manager.area_name(p["area_id"]),
             "area_id": p["area_id"],
-            "deadline": p["deadline"],
-            "days_left": p["days_left"],
+            "started": p["started"],
+            "days_since_start": p["days_since_start"],
             "done": p["done_count"],
             "total": p["total"],
         }

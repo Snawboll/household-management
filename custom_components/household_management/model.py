@@ -4,10 +4,11 @@ Two things live here:
 
 - **Jobs** (BR-JOB): regular household jobs, each due a number of days after it
   was last done. Doing one late restarts its clock from then, so nothing piles up.
-- **The room project** (BR-ROOM): one room at a time gets a short list of
-  superficial jobs (sort a cupboard, wipe the skirting boards). The list is
-  chosen while *planning*, then locked once started: no new tasks until the room
-  is finished or skipped. Then the next room comes up.
+- **Rooms** (BR-ROOM): each room has its own list of tidy-up tasks (sort a
+  cupboard, wipe the skirting boards), like a shopping catalogue. A *room project*
+  picks some of them to do this round, like a shop. Once started the project
+  can't change; finishing it resets the clock on each task done. Then the next
+  room comes up.
 
 Rooms are Home Assistant areas, passed in by id.
 """
@@ -21,9 +22,8 @@ import uuid
 
 MAX_EVERY_DAYS = 3650
 MAX_JOBS = 200
-MAX_TASKS = 30
+MAX_ROOM_TASKS = 100
 MAX_ROOM_LOG = 50  # finished room projects kept (BR-ROOM-07)
-DEFAULT_PROJECT_DAYS = 14
 
 # Job status (BR-JOB-03)
 DUE = "due"
@@ -72,7 +72,7 @@ def soon_days(every_days: int) -> int:
 
 
 def default_data() -> dict[str, Any]:
-    return {"jobs": [], "project": None, "room_history": {}, "room_backlog": {}, "room_log": []}
+    return {"jobs": [], "project": None, "room_tasks": [], "room_history": {}, "room_log": []}
 
 
 def normalise(data: dict[str, Any]) -> dict[str, Any]:
@@ -82,7 +82,39 @@ def normalise(data: dict[str, Any]) -> dict[str, Any]:
     for job in data["jobs"]:
         job.setdefault("owner", None)
         job.setdefault("last_done_by", None)
+    _migrate_rooms(data)
     return data
+
+
+def _migrate_rooms(data: dict[str, Any]) -> None:
+    """0.1/0.2 kept a project's tasks inside the project and leftovers in a backlog.
+    From 0.3 each room has a task list, and a project picks from it (NFR-02)."""
+    tasks = data["room_tasks"]
+
+    def task_for(area_id: str, name: str) -> dict[str, Any]:
+        for t in tasks:
+            if t["area_id"] == area_id and norm(t["name"]) == norm(name):
+                return t
+        t = {"id": _new_id(), "area_id": area_id, "name": clean(name), "created": None,
+             "last_done": None, "last_done_by": None, "times_done": 0}
+        tasks.append(t)
+        return t
+
+    for area_id, names in (data.pop("room_backlog", None) or {}).items():
+        for name in names:
+            task_for(area_id, name)
+    project = data.get("project")
+    if project and "tasks" in project:
+        ids, ticks = [], {}
+        for old in project.pop("tasks"):
+            t = task_for(project["area_id"], old["name"])
+            ids.append(t["id"])
+            if old.get("done"):
+                ticks[t["id"]] = {"at": project.get("started") or project.get("created"), "by": old.get("done_by")}
+        project["task_ids"] = ids
+        project["ticks"] = ticks
+        project.pop("deadline", None)
+        project.setdefault("id", _new_id())
 
 
 class HouseholdModel:
@@ -224,6 +256,81 @@ class HouseholdModel:
             "status": self.status(job),
         }
 
+    # ========================================================= room tasks
+    # Each room (area) has its own list of tidy-up tasks, kept for good (BR-ROOM-01).
+    # A room project picks some of them to do this round, like a shop picks from
+    # the catalogue.
+
+    @property
+    def room_tasks(self) -> list[dict[str, Any]]:
+        return self.data["room_tasks"]
+
+    def tasks_for(self, area_id: str) -> list[dict[str, Any]]:
+        return [t for t in self.room_tasks if t["area_id"] == area_id]
+
+    def find_room_task(self, ref: str | None, area_id: str | None = None) -> dict[str, Any] | None:
+        """A room task by id, or by name within a room (the project's room if none given)."""
+        for t in self.room_tasks:
+            if t["id"] == ref:
+                return t
+        area_id = area_id or (self.project["area_id"] if self.project else None)
+        key = norm(ref)
+        for t in self.room_tasks:
+            if (area_id is None or t["area_id"] == area_id) and norm(t["name"]) == key:
+                return t
+        return None
+
+    def require_room_task(self, ref: str | None, area_id: str | None = None) -> dict[str, Any]:
+        task = self.find_room_task(ref, area_id)
+        if task is None:
+            raise HouseholdError(f"There's no room task called '{clean(ref)}'")
+        return task
+
+    def add_room_task(self, area_id: str | None, name: str) -> dict[str, Any]:
+        """BR-ROOM-02: add a task to any room's list, at any time. If that room's project
+        is being planned, the task is picked for it too. If it's under way, the task
+        waits for the room's next turn (the project itself doesn't change)."""
+        area_id = area_id or (self.project["area_id"] if self.project else None)
+        if not area_id:
+            raise HouseholdError("Pick a room for the task")
+        name = clean(name)
+        if not name:
+            raise HouseholdError("Give the task a name")
+        if any(norm(t["name"]) == norm(name) for t in self.tasks_for(area_id)):
+            raise HouseholdError(f"'{name}' is already on this room's list")
+        if len(self.tasks_for(area_id)) >= MAX_ROOM_TASKS:
+            raise HouseholdError(f"A room can have up to {MAX_ROOM_TASKS} tasks")
+        task = {"id": _new_id(), "area_id": area_id, "name": name, "created": self._ts(),
+                "last_done": None, "last_done_by": None, "times_done": 0}
+        self.room_tasks.append(task)
+        project = self.project
+        if project and project["area_id"] == area_id and project["state"] == PLANNING:
+            project["task_ids"].append(task["id"])
+        return task
+
+    def rename_room_task(self, ref: str, name: str, area_id: str | None = None) -> dict[str, Any]:
+        """BR-ROOM-02: reword a task; it changes everywhere, including a project under way."""
+        task = self.require_room_task(ref, area_id)
+        name = clean(name)
+        if not name:
+            raise HouseholdError("Give the task a name")
+        if any(t is not task and norm(t["name"]) == norm(name) for t in self.tasks_for(task["area_id"])):
+            raise HouseholdError(f"'{name}' is already on this room's list")
+        task["name"] = name
+        return task
+
+    def remove_room_task(self, ref: str, area_id: str | None = None) -> dict[str, Any]:
+        """BR-ROOM-02: delete a task from its room's list. Not while it's part of a project
+        under way: that project can't change (BR-ROOM-04)."""
+        task = self.require_room_task(ref, area_id)
+        project = self.project
+        if project and task["id"] in project["task_ids"]:
+            if project["state"] == ACTIVE:
+                raise HouseholdError(f"'{task['name']}' is part of the room project under way. Finish it first")
+            project["task_ids"].remove(task["id"])
+        self.data["room_tasks"] = [t for t in self.room_tasks if t is not task]
+        return task
+
     # ========================================================= room project
 
     @property
@@ -236,123 +343,110 @@ class HouseholdModel:
         return self.project
 
     def set_room(self, area_id: str) -> dict[str, Any]:
-        """BR-ROOM-02: plan a project for a room. Any unfinished project is put aside
-        for its room's next turn (its unfinished tasks are kept, BR-ROOM-05)."""
+        """BR-ROOM-03: start planning a project for a room. A project being planned can be
+        swapped for another room; one under way can't (BR-ROOM-04)."""
         if not area_id:
             raise HouseholdError("Pick a room")
-        if self.project and self.project["area_id"] == area_id:
-            return self.project
-        self._put_aside()
-        backlog = self.data["room_backlog"].pop(area_id, [])
+        project = self.project
+        if project and project["area_id"] == area_id:
+            return project
+        if project and project["state"] == ACTIVE:
+            raise HouseholdError("A room project is under way. Finish it before starting another room")
         self.data["project"] = {
+            "id": _new_id(),
             "area_id": area_id,
             "state": PLANNING,
             "created": self._ts(),
             "started": None,
-            "deadline": None,
-            "tasks": [{"id": _new_id(), "name": n, "done": False, "done_by": None} for n in backlog],
+            "task_ids": [],
+            "ticks": {},
         }
         return self.project
 
-    def _put_aside(self) -> None:
-        project = self.project
-        if project is None:
-            return
-        left = [t["name"] for t in project["tasks"] if not t["done"]]
-        if left:
-            self.data["room_backlog"][project["area_id"]] = left
-        self.data["project"] = None
-
-    def add_task(self, name: str) -> dict[str, Any]:
-        """BR-ROOM-03: tasks can be added only while planning; once started, the list is locked."""
+    def select_task(self, ref: str, selected: bool = True) -> dict[str, Any]:
+        """BR-ROOM-03: while planning, pick (or unpick) a task from the room's list."""
         project = self._require_project()
         if project["state"] != PLANNING:
-            raise HouseholdError(
-                "This room's list is locked until it's finished. Finish or skip the room to add more"
-            )
-        name = clean(name)
-        if not name:
-            raise HouseholdError("Give the task a name")
-        if any(norm(t["name"]) == norm(name) for t in project["tasks"]):
-            raise HouseholdError(f"'{name}' is already on this room's list")
-        if len(project["tasks"]) >= MAX_TASKS:
-            raise HouseholdError(f"A room project can have up to {MAX_TASKS} tasks")
-        task = {"id": _new_id(), "name": name, "done": False, "done_by": None}
-        project["tasks"].append(task)
-        return task
+            raise HouseholdError("The room project is under way, so what's in it can't change")
+        task = self.require_room_task(ref, project["area_id"])
+        if task["area_id"] != project["area_id"]:
+            raise HouseholdError(f"'{task['name']}' belongs to another room")
+        if selected and task["id"] not in project["task_ids"]:
+            project["task_ids"].append(task["id"])
+        elif not selected and task["id"] in project["task_ids"]:
+            project["task_ids"].remove(task["id"])
+        return project
 
-    def _require_task(self, ref: str) -> dict[str, Any]:
-        project = self._require_project()
-        for task in project["tasks"]:
-            if task["id"] == ref or norm(task["name"]) == norm(ref):
-                return task
-        raise HouseholdError(f"'{clean(ref)}' isn't on this room's list")
-
-    def remove_task(self, ref: str) -> None:
-        """BR-ROOM-08: a task can be taken off the list at any time; only adding is locked."""
-        project = self._require_project()
-        task = self._require_task(ref)
-        project["tasks"] = [t for t in project["tasks"] if t is not task]
-
-    def rename_task(self, ref: str, name: str) -> dict[str, Any]:
-        """BR-ROOM-08: a task can be reworded at any time."""
-        project = self._require_project()
-        task = self._require_task(ref)
-        name = clean(name)
-        if not name:
-            raise HouseholdError("Give the task a name")
-        if any(t is not task and norm(t["name"]) == norm(name) for t in project["tasks"]):
-            raise HouseholdError(f"'{name}' is already on this room's list")
-        task["name"] = name
-        return task
-
-    def start_project(self, days: int = DEFAULT_PROJECT_DAYS) -> dict[str, Any]:
-        """BR-ROOM-03: lock the list and set a deadline."""
+    def start_project(self) -> dict[str, Any]:
+        """BR-ROOM-04: lock the selection. From here only ticking changes."""
         project = self._require_project()
         if project["state"] == ACTIVE:
             return project
-        if not project["tasks"]:
-            raise HouseholdError("Add some tasks for this room first")
-        if not 1 <= int(days) <= 90:
-            raise HouseholdError("A room project can run for 1 to 90 days")
+        if not project["task_ids"]:
+            raise HouseholdError("Pick some tasks for this room first")
         project["state"] = ACTIVE
         project["started"] = self._ts()
-        project["deadline"] = (self._today() + timedelta(days=int(days))).isoformat()
         return project
 
+    def _project_task(self, ref: str) -> dict[str, Any]:
+        project = self._require_project()
+        task = self.require_room_task(ref, project["area_id"])
+        if task["id"] not in project["task_ids"]:
+            raise HouseholdError(f"'{task['name']}' isn't part of this room project")
+        return task
+
     def set_task_done(self, ref: str, done: bool, by: str | None = None) -> dict[str, Any]:
-        """Tick (or untick) a task. Ticking the last one doesn't move on by itself: the
-        room is finished only when someone confirms it (BR-ROOM-04)."""
-        self._require_project()
-        task = self._require_task(ref)
-        task["done"] = bool(done)
-        task["done_by"] = (by or None) if done else None
+        """Tick (or untick) a task of the project under way. Finishing the room is a
+        separate, confirmed step (BR-ROOM-05)."""
+        project = self._require_project()
+        if project["state"] != ACTIVE:
+            raise HouseholdError("Start the room project before ticking things off")
+        task = self._project_task(ref)
+        if done:
+            project["ticks"][task["id"]] = {"at": self._ts(), "by": by or None}
+        else:
+            project["ticks"].pop(task["id"], None)
         return task
 
     def finish_project(self, by: str | None = None) -> dict[str, Any]:
-        """BR-ROOM-04/07: close the room. Tasks not ticked are recorded as not done, kept
-        in the room log, and come back on the room's next turn (BR-ROOM-05)."""
+        """BR-ROOM-05/06: close the room. Each task done resets its clock (last done);
+        tasks not done keep theirs and are recorded as not done in the room log."""
         project = self._require_project()
+        if project["state"] != ACTIVE:
+            raise HouseholdError("The room project hasn't started")
+        by_id = {t["id"]: t for t in self.room_tasks}
+        done, not_done = [], []
+        for tid in project["task_ids"]:
+            task = by_id.get(tid)
+            if task is None:
+                continue
+            tick = project["ticks"].get(tid)
+            if tick:
+                task["last_done"] = tick["at"]
+                task["last_done_by"] = tick.get("by")
+                task["times_done"] = task.get("times_done", 0) + 1
+                done.append({"name": task["name"], "by": tick.get("by")})
+            else:
+                not_done.append(task["name"])
         record = {
-            "id": _new_id(),
+            "id": project["id"],
             "area_id": project["area_id"],
             "started": project.get("started"),
-            "deadline": project.get("deadline"),
             "finished": self._ts(),
             "finished_by": by or None,
-            "done": [{"name": t["name"], "by": t.get("done_by")} for t in project["tasks"] if t["done"]],
-            "not_done": [t["name"] for t in project["tasks"] if not t["done"]],
+            "done": done,
+            "not_done": not_done,
         }
         self.data["room_history"][project["area_id"]] = record["finished"]
         log = self.data["room_log"]
         log.append(record)
         del log[:-MAX_ROOM_LOG]
-        self._put_aside()
-        self._fire(EVENT_ROOM_FINISHED, {**record, "done": [d["name"] for d in record["done"]]})
+        self.data["project"] = None
+        self._fire(EVENT_ROOM_FINISHED, {**record, "done": [d["name"] for d in done]})
         return record
 
     def next_room(self, area_ids: list[str]) -> str | None:
-        """BR-ROOM-06: the room whose project was finished longest ago (never first),
+        """BR-ROOM-07: the room whose project was finished longest ago (never first),
         in the given order for ties. The current room comes last."""
         if not area_ids:
             return None
@@ -362,16 +456,45 @@ class HouseholdModel:
         candidates = [a for a in area_ids if a != current] or list(area_ids)
         return min(candidates, key=lambda a: (history.get(a) or "", order[a]))
 
+    def _days_since(self, ts: str | None) -> int | None:
+        when = parse_ts(ts)
+        return (self._today() - self._local_date(when)).days if when else None
+
+    def describe_room_task(self, task: dict[str, Any]) -> dict[str, Any]:
+        return {**task, "days_since_done": self._days_since(task.get("last_done"))}
+
+    def room_lists(self) -> dict[str, list[dict[str, Any]]]:
+        """Each room's tasks, the longest since done first (never done at the top)."""
+        out: dict[str, list[dict[str, Any]]] = {}
+        for task in self.room_tasks:
+            out.setdefault(task["area_id"], []).append(self.describe_room_task(task))
+        for tasks in out.values():
+            tasks.sort(key=lambda t: (t["last_done"] or "", norm(t["name"])))
+        return out
+
     def describe_project(self) -> dict[str, Any] | None:
         project = self.project
         if project is None:
             return None
-        deadline = date.fromisoformat(project["deadline"]) if project.get("deadline") else None
+        by_id = {t["id"]: t for t in self.room_tasks}
+        tasks = []
+        for tid in project["task_ids"]:
+            task = by_id.get(tid)
+            if task is None:
+                continue
+            tick = project["ticks"].get(tid)
+            tasks.append({**self.describe_room_task(task), "done": bool(tick),
+                          "done_by": tick.get("by") if tick else None})
         return {
-            **project,
-            "done_count": sum(1 for t in project["tasks"] if t["done"]),
-            "total": len(project["tasks"]),
-            "days_left": (deadline - self._today()).days if deadline else None,
+            "id": project["id"],
+            "area_id": project["area_id"],
+            "state": project["state"],
+            "created": project["created"],
+            "started": project["started"],
+            "days_since_start": self._days_since(project["started"]),
+            "tasks": tasks,
+            "done_count": sum(1 for t in tasks if t["done"]),
+            "total": len(tasks),
         }
 
     # ============================================================= snapshot
@@ -382,6 +505,6 @@ class HouseholdModel:
             "jobs": jobs,
             "project": self.describe_project(),
             "room_history": dict(self.data["room_history"]),
-            "room_backlog": {k: list(v) for k, v in self.data["room_backlog"].items()},
+            "room_lists": self.room_lists(),
             "room_log": list(reversed(self.data["room_log"][-20:])),  # newest first
         }

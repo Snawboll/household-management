@@ -94,42 +94,43 @@ async def test_due_status_changes_at_midnight(hass, sydney, entry, freezer):
 
 async def test_room_project_through_todo_and_select(hass, entry, rooms, people):  # BR-ROOM-*
     assert hass.states.get("sensor.household_room_project").state == "none"
-    with pytest.raises(ServiceValidationError, match="Pick a room"):
-        await hass.services.async_call("todo", "add_item", {"entity_id": "todo.household_room_project", "item": "x"}, blocking=True)
+    # Any room's list can be added to at any time.
+    await call(hass, "add_room_task", name="Clean the oven", room="Kitchen")
     await hass.services.async_call("select", "select_option",
                                    {"entity_id": "select.household_room_project_room", "option": "Lounge"}, blocking=True)
+    # Adding through the to-do list while planning adds to the Lounge's list and picks it.
     for item in ("Wipe the skirting boards", "Sort the cupboard"):
         await hass.services.async_call("todo", "add_item", {"entity_id": "todo.household_room_project", "item": item}, blocking=True)
-    await call(hass, "start_room_project", days=10)
+    await call(hass, "add_room_task", name="Wash the cushion covers")  # the project's room by default
+    await call(hass, "select_room_task", task="Wash the cushion covers", selected=False)
+    await call(hass, "start_room_project")
     await hass.async_block_till_done()
     state = hass.states.get("sensor.household_room_project")
     assert state.state == "active" and state.attributes["room"] == "Lounge" and state.attributes["total"] == 2
+    assert state.attributes["days_since_start"] == 0 and "deadline" not in state.attributes
     assert hass.states.get("todo.household_room_project").state == "2"
-    with pytest.raises(ServiceValidationError, match="locked"):
-        await hass.services.async_call("todo", "add_item", {"entity_id": "todo.household_room_project", "item": "Windows"}, blocking=True)
+    # Under way: what's in it can't change; new tasks wait for next time.
+    r = await call(hass, "add_room_task", response=True, name="Clean the windows")
+    assert r["in_project"] is False and r["room"] == "Lounge"
+    with pytest.raises(ServiceValidationError, match="under way"):
+        await call(hass, "select_room_task", task="Wash the cushion covers")
+    with pytest.raises(ServiceValidationError, match="Finish it"):
+        await call(hass, "set_room", room="Kitchen")
 
     finished = async_capture_events(hass, f"{DOMAIN}_room_finished")
     await hass.services.async_call("todo", "update_item", {"entity_id": "todo.household_room_project",
-                                   "item": "Wipe the skirting boards", "status": "completed"}, blocking=True)
-    await hass.services.async_call("todo", "update_item", {"entity_id": "todo.household_room_project",
-                                   "item": "Sort the cupboard", "status": "completed"}, blocking=True)
+                                   "item": "Wipe the skirting boards", "status": "completed"},
+                                   blocking=True, context=Context(user_id=people.id))
     await hass.async_block_till_done()
-    assert not finished  # ticking the last one doesn't move on by itself
-    assert hass.states.get("sensor.household_room_project").attributes["done"] == 2
+    assert not finished  # ticking doesn't move on by itself
     await call(hass, "rename_room_task", task="Sort the cupboard", name="Sort the TV cupboard")
     r = await call(hass, "finish_room_project", response=True)
-    assert finished[-1].data["done"] == ["Wipe the skirting boards", "Sort the TV cupboard"]
-    assert r["finished"]["not_done"] == [] and r["finished"]["room"] == "Lounge"
+    assert finished[-1].data["done"] == ["Wipe the skirting boards"]
+    assert r["finished"]["not_done"] == ["Sort the TV cupboard"] and r["finished"]["room"] == "Lounge"
     # It moves on to the room done longest ago (never done first, in name order).
     state = hass.states.get("sensor.household_room_project")
     assert state.state == "planning" and state.attributes["room"] == "Kitchen"
-    await call(hass, "add_room_task", name="Clean the oven")
-    r = await call(hass, "finish_room_project", response=True)  # skip it, move on
-    assert r["finished"]["not_done"] == ["Clean the oven"] and r["project"]["room"] == "Study"
-    r = await call(hass, "set_room", response=True)  # no room given: the one finished longest ago
-    assert r["room"] == "Lounge"
-    r = await call(hass, "set_room", response=True, room="Kitchen")
-    assert [t["name"] for t in r["tasks"]] == ["Clean the oven"]  # kept for its next turn
+    assert r["project"]["tasks"] == []  # nothing picked yet; the Kitchen's list is there to pick from
 
 
 async def test_websocket_snapshot(hass, entry, rooms, people, hass_ws_client):
@@ -142,6 +143,10 @@ async def test_websocket_snapshot(hass, entry, rooms, people, hass_ws_client):
     assert [a["name"] for a in event["areas"]] == ["Kitchen", "Lounge", "Study"]
     assert event["next_room"]["room"] == "Kitchen"
     assert event["room_log"] == []
+    await call(hass, "add_room_task", name="Sort the linen", room="Study")
+    event = (await ws.receive_json())["event"]
+    study = next(r for r in event["rooms"] if r["name"] == "Study")
+    assert [t["name"] for t in study["tasks"]] == ["Sort the linen"] and study["last_project"] is None
     assert {p["entity_id"] for p in event["people"]} == {"person.elijah", "person.kelsie"}
 
 

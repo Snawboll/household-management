@@ -70,15 +70,20 @@ add_room_task:
   fields:
     name:
       required: true
-      example: "Sort the linen cupboard"
       selector:
         text:
+    room:
+      selector:
+        area:
 remove_room_task:
   fields:
     task:
       required: true
       selector:
         text:
+    room:
+      selector:
+        area:
 rename_room_task:
   fields:
     task:
@@ -89,6 +94,9 @@ rename_room_task:
       required: true
       selector:
         text:
+    room:
+      selector:
+        area:
 set_room_task:
   fields:
     task:
@@ -99,17 +107,18 @@ set_room_task:
       selector:
         boolean:
 start_room_project:
-  fields:
-    days:
-      example: "14"
-      selector:
-        number:
-          min: 1
-          max: 90
-          mode: box
-          unit_of_measurement: days
+  fields: {}
 finish_room_project:
   fields:
     next:
+      selector:
+        boolean:
+select_room_task:
+  fields:
+    task:
+      required: true
+      selector:
+        text:
+    selected:
       selector:
         boolean:

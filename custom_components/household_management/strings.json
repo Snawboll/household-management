@@ -122,7 +122,7 @@
     },
     "set_room": {
       "name": "Set room project room",
-      "description": "Plan a room project for a room. Leave the room out for the one done longest ago. Any unfinished project is put aside for its room's next turn.",
+      "description": "Plan a room project for a room. Leave the room out for the one done longest ago. Not while a project is under way.",
       "fields": {
         "room": {
           "name": "Room",
@@ -132,27 +132,35 @@
     },
     "add_room_task": {
       "name": "Add room task",
-      "description": "Add a task to the room project while it's being planned.",
+      "description": "Add a task to a room's list, any time. If that room's project is being planned it's picked too; if it's under way, the task waits for the room's next turn.",
       "fields": {
         "name": {
           "name": "Task",
           "description": "The task, e.g. Sort the linen cupboard."
+        },
+        "room": {
+          "name": "Room",
+          "description": "The room (area), by name or id. Defaults to the room project's room."
         }
       }
     },
     "remove_room_task": {
       "name": "Remove room task",
-      "description": "Take a task off the room project's list, before or after it has started.",
+      "description": "Delete a task from its room's list. Not while it's part of a room project under way.",
       "fields": {
         "task": {
           "name": "Task",
           "description": "The task's name or id."
+        },
+        "room": {
+          "name": "Room",
+          "description": "The room (area), by name or id. Defaults to the room project's room."
         }
       }
     },
     "set_room_task": {
       "name": "Tick room task",
-      "description": "Tick (or untick) a room project task. Finishing the room is a separate step.",
+      "description": "Tick (or untick) a task of the room project under way.",
       "fields": {
         "task": {
           "name": "Task",
@@ -166,17 +174,12 @@
     },
     "start_room_project": {
       "name": "Start room project",
-      "description": "Lock the room's list and set a deadline. No tasks can be added until it's finished.",
-      "fields": {
-        "days": {
-          "name": "Days",
-          "description": "How long to give it (default 14)."
-        }
-      }
+      "description": "Lock the room project's tasks. From here they can only be ticked off.",
+      "fields": {}
     },
     "finish_room_project": {
       "name": "Finish room project",
-      "description": "Finish this room. Tasks not ticked are recorded as not done, kept in the room log, and come back on the room's next turn.",
+      "description": "Finish the room project. Each task done gets its clock reset; tasks not done are logged as not done.",
       "fields": {
         "next": {
           "name": "Next room",
@@ -186,7 +189,7 @@
     },
     "rename_room_task": {
       "name": "Rename room task",
-      "description": "Reword a task on the room project's list. Works after the project has started too.",
+      "description": "Reword a task on a room's list.",
       "fields": {
         "task": {
           "name": "Task",
@@ -195,6 +198,24 @@
         "name": {
           "name": "New name",
           "description": "The new wording."
+        },
+        "room": {
+          "name": "Room",
+          "description": "The room (area), by name or id. Defaults to the room project's room."
+        }
+      }
+    },
+    "select_room_task": {
+      "name": "Pick room task",
+      "description": "While planning, pick (or unpick) a task from the room's list for this project.",
+      "fields": {
+        "task": {
+          "name": "Task",
+          "description": "The task's name or id."
+        },
+        "selected": {
+          "name": "Picked",
+          "description": "Unpick with false."
         }
       }
     }

@@ -22,6 +22,12 @@ def snapshot(manager) -> dict[str, Any]:
         snap["project"]["room"] = names.get(snap["project"]["area_id"])
     for record in snap["room_log"]:
         record["room"] = names.get(record["area_id"])
+    history = snap["room_history"]
+    snap["rooms"] = [
+        {**a, "tasks": snap["room_lists"].get(a["area_id"], []), "last_project": history.get(a["area_id"])}
+        for a in manager.areas()
+    ]
+    del snap["room_lists"]
     ids = [a["area_id"] for a in manager.areas()]
     nxt = manager.model.next_room(ids)
     return {

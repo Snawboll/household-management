@@ -82,13 +82,31 @@ def _set_room(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[st
     return _project(m)
 
 
+def _room(m: HouseholdManager, d: dict[str, Any]) -> str | None:
+    return m.area_id(d["room"]) if d.get("room") else None
+
+
+def _task(m: HouseholdManager, task: dict[str, Any]) -> dict[str, Any]:
+    return {**m.model.describe_room_task(task), "room": m.area_name(task["area_id"])}
+
+
 def _add_room_task(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    m.run(lambda model: model.add_task(d["name"]))
-    return _project(m)
+    task = m.run(lambda model: model.add_room_task(_room(m, d), d["name"]))
+    project = m.model.project
+    return {**_task(m, task), "in_project": bool(project and task["id"] in project["task_ids"])}
 
 
 def _remove_room_task(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    m.run(lambda model: model.remove_task(d["task"]))
+    task = m.run(lambda model: model.remove_room_task(d["task"], _room(m, d)))
+    return {"removed": task["name"]}
+
+
+def _rename_room_task(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    return _task(m, m.run(lambda model: model.rename_room_task(d["task"], d["name"], _room(m, d))))
+
+
+def _select_room_task(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    m.run(lambda model: model.select_task(d["task"], d.get("selected", True)))
     return _project(m)
 
 
@@ -97,13 +115,8 @@ def _set_room_task(m: HouseholdManager, d: dict[str, Any], by: str | None) -> di
     return _project(m)
 
 
-def _rename_room_task(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    m.run(lambda model: model.rename_task(d["task"], d["name"]))
-    return _project(m)
-
-
 def _start(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    m.run(lambda model: model.start_project(d.get("days", 14)))
+    m.run(lambda model: model.start_project())
     return _project(m)
 
 
@@ -155,11 +168,15 @@ SERVICES: dict[str, tuple[dict, Handler]] = {
     "remove_job": (JOB, _remove_job),
     "complete_job": (JOB, _complete_job),
     "set_room": ({vol.Optional("room"): cv.string}, _set_room),
-    "add_room_task": ({vol.Required("name"): cv.string}, _add_room_task),
-    "remove_room_task": ({vol.Required("task"): cv.string}, _remove_room_task),
-    "rename_room_task": ({vol.Required("task"): cv.string, vol.Required("name"): cv.string}, _rename_room_task),
+    "add_room_task": ({vol.Required("name"): cv.string, vol.Optional("room"): cv.string}, _add_room_task),
+    "remove_room_task": ({vol.Required("task"): cv.string, vol.Optional("room"): cv.string}, _remove_room_task),
+    "rename_room_task": (
+        {vol.Required("task"): cv.string, vol.Required("name"): cv.string, vol.Optional("room"): cv.string},
+        _rename_room_task,
+    ),
+    "select_room_task": ({vol.Required("task"): cv.string, vol.Optional("selected", default=True): cv.boolean}, _select_room_task),
     "set_room_task": ({vol.Required("task"): cv.string, vol.Optional("done", default=True): cv.boolean}, _set_room_task),
-    "start_room_project": ({vol.Optional("days", default=14): vol.All(vol.Coerce(int), vol.Range(min=1, max=90))}, _start),
+    "start_room_project": ({}, _start),
     "finish_room_project": ({vol.Optional("next", default=True): cv.boolean}, _finish),
 }
 

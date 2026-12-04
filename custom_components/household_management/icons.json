@@ -66,6 +66,9 @@
     },
     "rename_room_task": {
       "service": "mdi:pencil"
+    },
+    "select_room_task": {
+      "service": "mdi:checkbox-marked-outline"
     }
   }
 }

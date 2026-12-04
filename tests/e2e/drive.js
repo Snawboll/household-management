@@ -66,46 +66,65 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await click("#dlg [data-action=save-job]");
   await expect(/Added Vacuum the couch/, "job added");
 
-  // Room project: start on the suggested room, plan, start, lock, finish.
-  await expect(/Start on the Bathroom/, "suggests a room");
+  // Rooms: plan the Lounge by picking from its list.
+  await expect(/Plan the Bathroom/, "suggests a room");
   await card.locator("select[data-change=pick-room]").selectOption({ label: "Lounge" });
   await expect(/Planning/, "planning");
-  for (const t of ["Wipe the skirting boards", "Wash the cushion covers"]) {
+  await expect(/has no tasks yet/, "empty list");
+  for (const t of ["Wipe the skirting boards", "Wash the cushion covers", "Dust the shelves"]) {
     await card.locator("#task-name").fill(t);
     await card.locator("#task-name").press("Enter");
     await expect(new RegExp(t), "task added");
   }
+  await expect(/Start with 3 tasks/, "all three picked");
+  if (await card.locator("#body #task-name").inputValue()) throw new Error("add box not cleared after adding");
+  await card.locator(".row", { hasText: "Dust the shelves" }).locator("[data-action=pick]").click();
+  await expect(/Start with 2 tasks/, "one unpicked");
   await shot("3-room-planning");
   await click("[data-action=start]");
-  await expect(/no new jobs until/, "started");
+  await expect(/Started today/, "started, no deadline");
   await expect(/0\/2/, "progress");
-  if (await card.locator("#task-name").count()) throw new Error("add box still shown on a locked list");
-  // Edit a task on the started list.
+  // New ideas wait for next time; the project doesn't change.
+  await card.locator("#task-name").fill("Clean the windows");
+  await card.locator("#task-name").press("Enter");
+  await expect(/Saved for the Lounge's next turn/, "saved for next time");
+  if (await card.locator("#body #task-name").inputValue()) throw new Error("add box not cleared after saving for next time");
+  await expect(/0\/2/, "still two");
+  // Reword a task under way; it can't be deleted while it's part of the project.
   await card.locator(".room .main", { hasText: "Wash the cushion covers" }).click();
-  await expect(/Edit job/, "task sheet");
+  await expect(/Edit task/, "task sheet");
+  if (await card.locator("#dlg [data-action=delete-task]").count()) throw new Error("delete offered for a locked task");
   await card.locator("#t-name").fill("Wash the couch cushion covers");
   await click("#dlg [data-action=save-task]");
-  await expect(/Wash the couch cushion covers/, "task renamed");
+  await expect(/Wash the couch cushion covers/, "renamed");
   await card.locator(".room .tick").first().click();
   await expect(/1\/2/, "ticked");
   await shot("4-room-active");
-  // Finishing asks first, and shows what won't be done.
+  // Finishing asks first.
   await click("[data-action=finish]");
   await expect(/Finish the Lounge\?/, "confirm sheet");
+  await expect(/clocks restart/, "done list");
   await expect(/Not done/, "not-done list");
   await shot("5-finish-confirm");
   await click("#dlg [data-action=close]");
   await expect(/1\/2/, "still on the Lounge after 'Not yet'");
   await click("[data-action=finish]");
   await click("#dlg [data-action=finish-confirm]");
-  await expect(/Lounge finished/, "room finished");
+  await expect(/Lounge finished/, "finished");
   await expect(/Planning/, "moved on");
-  // Past rooms shows it, with the not-done job.
+  // Another room's list can be added to any time.
+  await card.locator(".row", { hasText: "Kitchen" }).locator("[data-action=room-sheet]").click();
+  await expect(/Never had a room project/, "room sheet");
+  await card.locator("#dlg #task-name").fill("Clean the oven");
+  await card.locator("#dlg #task-name").press("Enter");
+  await expect(/Added to the Kitchen/, "added to another room");
+  await shot("6-room-sheet");
+  await click("#dlg [data-action=close]");
   await click("[data-action=toggle-past]");
   await expect(/1 done · 1 not done/, "past room listed");
   await click("[data-action=past-room]");
   await expect(/✗ Wash the couch cushion covers/, "not done shown");
-  await shot("6-past-room");
+  await shot("7-past-room");
 
   console.log(JSON.stringify({ ok: true, errors }));
   await browser.close();
