@@ -11,7 +11,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.3.0";
+const VERSION = "0.4.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 
@@ -27,6 +27,8 @@ const ago = (days) =>
     : days < 60 ? `${Math.round(days / 7)} weeks ago` : days < 730 ? `${Math.round(days / 30)} months ago` : `${Math.round(days / 365)} years ago`;
 const daysSince = (iso) => (iso ? Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86400000)) : null);
 const lastDone = (t) => (t.last_done ? `Last done ${ago(t.days_since_done ?? daysSince(t.last_done))}` : "Never done");
+// A note shown under a name: first line only, the full note is in the edit sheet.
+const noteLine = (n) => (n ? `<div class="note">📝 ${esc(String(n).split("\n")[0])}</div>` : "");
 const everyText = (n) => (n === 1 ? "Daily" : n === 7 ? "Weekly" : n === 14 ? "Fortnightly" : n % 7 === 0 ? `Every ${n / 7} weeks` : `Every ${n} days`);
 
 const STYLE = `
@@ -34,7 +36,7 @@ const STYLE = `
   ha-card { overflow: hidden; }
   * { box-sizing: border-box; }
   button { font: inherit; color: inherit; cursor: pointer; border: none; background: none; }
-  input, select {
+  input, select, textarea {
     font: inherit; color: var(--primary-text-color); background: var(--secondary-background-color, #f5f5f5);
     border: 1px solid var(--divider-color); border-radius: 10px; padding: 10px 12px; min-height: 44px; width: 100%;
   }
@@ -94,6 +96,9 @@ const STYLE = `
   .dlg .li.nd { color: var(--secondary-text-color); }
   .dlg .li.click { cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
   .dlg .li .when { margin-left: auto; font-size: .8em; color: var(--secondary-text-color); white-space: nowrap; }
+  textarea { min-height: 72px; resize: vertical; line-height: 1.35; }
+  .note { font-size: .8em; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .err { color: var(--error-color, #db4437); font-size: .88em; margin-top: 8px; }
   .box { width: 32px; height: 32px; border-radius: 8px; border: 2px solid var(--divider-color); display: grid; place-items: center; flex: none; background: var(--card-background-color, #fff); }
   .box.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
   .chev { font-size: 1.4em; color: var(--secondary-text-color); padding: 0 6px; }
@@ -266,7 +271,7 @@ class HouseholdManagementCard extends HTMLElement {
       <span class="dot ${esc(j.status)}"></span>
       <div class="main" data-action="edit-job" data-id="${esc(j.id)}">
         <div class="name">${esc(j.name)}${this._initials(j.owner)}</div>
-        <div class="sub ${late ? "late" : ""}">${bits}</div>
+        <div class="sub ${late ? "late" : ""}">${bits}</div>${noteLine(j.note)}
       </div>
       <button class="tick" data-action="done" data-id="${esc(j.id)}" title="Done" aria-label="Mark ${esc(j.name)} done">✓</button>
     </div>`;
@@ -308,17 +313,19 @@ class HouseholdManagementCard extends HTMLElement {
     if (p.state === "planning") {
       const picked = new Set(p.tasks.map((t) => t.id));
       const all = this._roomTasks(p.area_id);
-      return `<div class="room"><h3>🧹 ${esc(room)}<span class="chip">Planning</span></h3>
+      const err = this._startErr && !p.total;
+      return `<div class="room"><h3>🧹 ${esc(room)}<span class="chip">Planning${p.total ? ` · ${p.total} picked` : ""}</span></h3>
           <div class="meta">Pick what to do this time. The ones done longest ago are at the top. Once you start, the project can't change.</div>
           ${all.length ? all.map((t) => `<div class="row">
               <button class="box ${picked.has(t.id) ? "on" : ""}" data-action="pick" data-id="${esc(t.id)}" data-on="${picked.has(t.id) ? 1 : 0}" aria-label="${picked.has(t.id) ? "Unpick" : "Pick"} ${esc(t.name)}">${picked.has(t.id) ? "✓" : ""}</button>
               <div class="main" data-action="edit-task" data-id="${esc(t.id)}"><div class="name">${esc(t.name)}</div>
-                <div class="sub">${esc(lastDone(t))}</div></div></div>`).join("") : `<div class="empty">The ${esc(room)} has no tasks yet. Add some below.</div>`}
+                <div class="sub">${esc(lastDone(t))}</div>${noteLine(t.note)}</div></div>`).join("") : `<div class="empty">The ${esc(room)} has no tasks yet. Add some below.</div>`}
           ${this._addBox(`Add a task to the ${room}…`, p.area_id)}
           <div class="actions">
-            <button class="btn primary" data-action="start" ${p.total ? "" : "disabled"}>${p.total ? `Start with ${plural(p.total, "task")}` : "Pick some tasks to start"}</button>
+            <button class="btn primary" data-action="start">Start</button>
             <select data-change="pick-room" aria-label="Plan another room">${roomOptions(p.area_id)}</select>
-          </div></div>`;
+          </div>
+          ${err ? `<div class="err" role="alert">No tasks selected. Tick at least one task above.</div>` : ""}</div>`;
     }
     const pct = p.total ? Math.round((p.done_count / p.total) * 100) : 0;
     return `<div class="room"><h3>🧹 ${esc(room)}<span class="chip active">${p.done_count}/${p.total}</span></h3>
@@ -326,7 +333,7 @@ class HouseholdManagementCard extends HTMLElement {
         <div class="meta">Started ${esc(ago(p.days_since_start))}</div>
         ${p.tasks.map((t) => `<div class="row"><div class="main" data-action="edit-task" data-id="${esc(t.id)}">
             <div class="name" style="${t.done ? "text-decoration:line-through;opacity:.6" : ""}">${esc(t.name)}${t.done ? this._initials(t.done_by) : ""}</div>
-            <div class="sub">${esc(lastDone(t))}</div></div>
+            <div class="sub">${esc(lastDone(t))}</div>${noteLine(t.note)}</div>
           <button class="tick ${t.done ? "on" : ""}" data-action="task" data-id="${esc(t.id)}" data-done="${t.done ? 1 : 0}" aria-label="${t.done ? "Untick" : "Tick"} ${esc(t.name)}">✓</button></div>`).join("")}
         ${this._addBox(`Add a task for the ${room}'s next turn…`, p.area_id)}
         <div class="actions"><button class="btn ${p.total && p.done_count === p.total ? "primary" : ""}" data-action="finish">${p.done_count < p.total ? "Finish room early…" : "Finish room…"}</button></div>
@@ -356,7 +363,7 @@ class HouseholdManagementCard extends HTMLElement {
     this.shadowRoot.getElementById("dlg").innerHTML = `
       <h2>🧹 ${esc(r.name)}</h2>
       <div class="sub">${r.last_project ? `Last room project ${esc(ago(daysSince(r.last_project)))}` : "Never had a room project"} · tap a task to edit it</div>
-      ${r.tasks.map((t) => `<div class="li click" data-action="edit-task" data-id="${esc(t.id)}">${esc(t.name)}<span class="when">${esc(lastDone(t))}</span></div>`).join("") || `<div class="sub">No tasks yet.</div>`}
+      ${r.tasks.map((t) => `<div class="li click" data-action="edit-task" data-id="${esc(t.id)}"><span style="min-width:0">${esc(t.name)}${noteLine(t.note)}</span><span class="when">${esc(lastDone(t))}</span></div>`).join("") || `<div class="sub">No tasks yet.</div>`}
       <label for="task-name">Add a task</label>
       ${this._addBox(`Add a task to the ${r.name}…`, r.area_id)}
       <div class="row2"><button class="btn" data-action="close">Close</button>
@@ -416,6 +423,8 @@ class HouseholdManagementCard extends HTMLElement {
       <div class="sub">${esc(t.room || "")} · ${esc(lastDone(t))}${t.times_done ? ` · done ${plural(t.times_done, "time")}` : ""}${locked ? " · part of the project under way, so it can't be removed until that's finished" : ""}</div>
       <label for="t-name">Task</label>
       <input id="t-name" value="${esc(t.name)}" data-enter="save-task" data-id="${esc(t.id)}">
+      <label for="t-note">Notes</label>
+      <textarea id="t-note" maxlength="500" placeholder="e.g. which product to use, where things go">${esc(t.note || "")}</textarea>
       <div class="row2">${locked ? `<button class="btn" data-action="close">Cancel</button>` : `<button class="btn danger" data-action="delete-task" data-id="${esc(t.id)}">Delete</button>`}
         <button class="btn primary" data-action="save-task" data-id="${esc(t.id)}">Save</button></div>`;
     this.shadowRoot.getElementById("sheet").hidden = false;
@@ -502,6 +511,11 @@ class HouseholdManagementCard extends HTMLElement {
         return;
       }
       case "start":
+        if (!this._data.project?.total) {
+          this._startErr = true; // shown under the button until something's picked
+          return this._render();
+        }
+        this._startErr = false;
         if (await this._call("start_room_project")) this._toast("Started. The project's set now: tick things off as you go");
         return;
       case "task":
@@ -522,7 +536,8 @@ class HouseholdManagementCard extends HTMLElement {
       case "save-task": {
         const name = v("#t-name");
         if (!name) return this._toast("Give the task a name");
-        if (await this._call("rename_room_task", { task: id, name })) this._closeSheet();
+        const note = this.shadowRoot.getElementById("t-note")?.value ?? "";
+        if (await this._call("rename_room_task", { task: id, name, note })) this._closeSheet();
         return;
       }
       case "delete-task": {
@@ -567,6 +582,8 @@ class HouseholdManagementCard extends HTMLElement {
       <select id="f-room"><option value="">No particular room</option>${areas}</select>
       <label for="f-owner">Usually done by</label>
       <select id="f-owner"><option value="">Anyone</option>${people}</select>
+      <label for="f-note">Notes</label>
+      <textarea id="f-note" maxlength="500" placeholder="e.g. which product to use, where things go">${esc(job?.note || "")}</textarea>
       <div class="row2">
         ${job ? `<button class="btn danger" data-action="delete-job" data-id="${esc(job.id)}">Delete</button>` : `<button class="btn" data-action="close">Cancel</button>`}
         <button class="btn primary" data-action="save-job" data-id="${esc(job?.id || "")}">${job ? "Save" : "Add job"}</button>
@@ -589,9 +606,10 @@ class HouseholdManagementCard extends HTMLElement {
     if (!(every >= 1)) return this._toast("How often must be at least 1 day");
     const room = $("f-room").value;
     const owner = $("f-owner").value;
+    const note = $("f-note").value;
     const r = id
-      ? await this._call("update_job", { job: id, name, every_days: every, room: room || null, owner: owner || null })
-      : await this._call("add_job", { name, every_days: every, ...(room ? { room } : {}), ...(owner ? { owner } : {}) });
+      ? await this._call("update_job", { job: id, name, every_days: every, room: room || null, owner: owner || null, note })
+      : await this._call("add_job", { name, every_days: every, ...(room ? { room } : {}), ...(owner ? { owner } : {}), ...(note.trim() ? { note } : {}) });
     if (r) {
       this._closeSheet();
       this._toast(id ? "Saved" : `Added ${name}`);

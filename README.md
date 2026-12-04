@@ -10,6 +10,8 @@ A Home Assistant integration for keeping a house ticking over, built around two 
   "last done" clock reset, anything not done is recorded under **Past rooms**, and the room done
   longest ago comes up next.
 
+Jobs and room tasks can each have a **note** (which product, where things go).
+
 Rooms are your Home Assistant **areas**.
 
 ## What you get
@@ -17,7 +19,7 @@ Rooms are your Home Assistant **areas**.
 | Entity | What it is |
 |---|---|
 | A device per job, in its room's area | Move the device to another area to move the job |
-| `sensor.<job>` | `due`, `soon` or `done`, with `next_due`, `days_until_due`, `every_days`, `last_done`, `last_done_by`, `owner`, `room` |
+| `sensor.<job>` | `due`, `soon` or `done`, with `next_due`, `days_until_due`, `every_days`, `last_done`, `last_done_by`, `owner`, `room`, `note` |
 | `button.<job>_done` | Marks the job done now, recording who pressed it |
 | `sensor.<name>_room_project` | `none`, `planning` or `active`, with the room, when it started and progress |
 | `select.<name>_room_project_room` | Which room the project is in |

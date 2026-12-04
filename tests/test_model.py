@@ -183,6 +183,19 @@ def test_migrates_0_2_projects_and_backlog():  # NFR-02
     assert d["tasks"][0]["done_by"] == "person.kelsie"
 
 
+def test_notes_on_jobs_and_tasks(model):  # BR-NOTE-01
+    job = model.add_job("Clean the oven", 30, note="  Use the Oven Pride kit\nunder the sink   ")
+    assert job["note"] == "Use the Oven Pride kit\nunder the sink"
+    model.update_job(job["id"], note="")
+    assert job["note"] == ""
+    task = model.add_room_task("laundry", "Regrout the tub", note="Grout pen in the top drawer")
+    model.rename_room_task(task["id"], note="Grout pen: top drawer, left")
+    assert task["name"] == "Regrout the tub" and task["note"] == "Grout pen: top drawer, left"
+    with pytest.raises(m.HouseholdError, match="500"):
+        model.rename_room_task(task["id"], note="x" * 501)
+    assert m.normalise({"jobs": [{"id": "a", "name": "x", "every_days": 1, "last_done": None}]})["jobs"][0]["note"] == ""
+
+
 def test_snapshot_sorts_by_due(model):
     model.add_job("Gutters", 90, last_done=datetime(2026, 11, 1, tzinfo=AEST))
     model.add_job("Sheets", 7)

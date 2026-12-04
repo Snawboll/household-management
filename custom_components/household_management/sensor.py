@@ -50,6 +50,7 @@ class JobSensor(JobEntity, SensorEntity):
             "last_done": job.get("last_done"),
             "last_done_by": job.get("last_done_by"),
             "owner": job.get("owner"),
+            "note": job.get("note") or None,
             "room": self.manager.area_name(job.get("area_id")),
             "job_id": job["id"],
         }

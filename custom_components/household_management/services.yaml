@@ -24,6 +24,10 @@ add_job:
     last_done:
       selector:
         datetime:
+    note:
+      selector:
+        text:
+          multiline: true
 update_job:
   fields:
     job:
@@ -48,6 +52,10 @@ update_job:
       selector:
         entity:
           domain: person
+    note:
+      selector:
+        text:
+          multiline: true
 remove_job:
   fields:
     job:
@@ -75,6 +83,10 @@ add_room_task:
     room:
       selector:
         area:
+    note:
+      selector:
+        text:
+          multiline: true
 remove_room_task:
   fields:
     task:
@@ -91,12 +103,15 @@ rename_room_task:
       selector:
         text:
     name:
-      required: true
       selector:
         text:
     room:
       selector:
         area:
+    note:
+      selector:
+        text:
+          multiline: true
 set_room_task:
   fields:
     task:

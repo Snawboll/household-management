@@ -71,6 +71,10 @@
         "last_done": {
           "name": "Last done",
           "description": "When it was last done, so it isn't due straight away."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Anything worth remembering about it, e.g. which product or where things go. Up to 500 characters."
         }
       }
     },
@@ -97,6 +101,10 @@
         "owner": {
           "name": "Owner",
           "description": "Who usually does it; empty for nobody."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Anything worth remembering about it, e.g. which product or where things go. Up to 500 characters."
         }
       }
     },
@@ -141,6 +149,10 @@
         "room": {
           "name": "Room",
           "description": "The room (area), by name or id. Defaults to the room project's room."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Anything worth remembering about it, e.g. which product or where things go. Up to 500 characters."
         }
       }
     },
@@ -188,8 +200,8 @@
       }
     },
     "rename_room_task": {
-      "name": "Rename room task",
-      "description": "Reword a task on a room's list.",
+      "name": "Edit room task",
+      "description": "Reword a task on a room's list, or change its note.",
       "fields": {
         "task": {
           "name": "Task",
@@ -197,11 +209,15 @@
         },
         "name": {
           "name": "New name",
-          "description": "The new wording."
+          "description": "The new wording (leave out to keep it)."
         },
         "room": {
           "name": "Room",
           "description": "The room (area), by name or id. Defaults to the room project's room."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Anything worth remembering about it, e.g. which product or where things go. Up to 500 characters."
         }
       }
     },

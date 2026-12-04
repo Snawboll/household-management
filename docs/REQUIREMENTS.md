@@ -1,6 +1,6 @@
 # Household Management: requirements
 
-**Status:** v0.3 (Dec 2026). v0.2: finishing a room is confirmed, not-done tasks logged. v0.3: each room has a task list and a project picks from it; no deadline; the card can show jobs or rooms on their own.
+**Status:** v0.3 (Dec 2026). v0.2: finishing a room is confirmed, not-done tasks logged. v0.3: each room has a task list and a project picks from it; no deadline; the card can show jobs or rooms on their own. v0.4: notes on jobs and tasks; Start always says Start and explains when nothing is picked.
 
 ## Jobs (BR-JOB)
 | ID | Requirement |
@@ -23,9 +23,15 @@
 | BR-ROOM-06 | Tasks not ticked when a room is finished are recorded as **not done**. The last 50 finished projects are kept (room, dates, who finished it, done with who did each, not done) and shown under **Past rooms**. |
 | BR-ROOM-07 | After a room is finished, the next room is planned: the one finished longest ago (never-done rooms first, in name order). |
 
+## Notes (BR-NOTE)
+| ID | Requirement |
+|---|---|
+| BR-NOTE-01 | Each job and each room task can have a note (up to 500 characters, line breaks kept), e.g. which product to use or where things go. Its first line shows under the name; the full note is in the edit sheet. A room project's to-do items show the note as their description. |
+
 ## Card (BR-UI)
 | ID | Requirement |
 |---|---|
+| BR-UI-02 | While planning, the button always says **Start**. Pressed with nothing picked, it shows "No tasks selected" under it instead of starting. |
 | BR-UI-01 | One card, registered automatically. `show: regular` shows the jobs (Due now, Coming up, Later, add or edit a job); `show: rooms` shows the room project, the other rooms with their lists, and Past rooms. The default shows both. |
 
 ## Later / maybe

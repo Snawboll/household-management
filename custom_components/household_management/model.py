@@ -23,6 +23,7 @@ import uuid
 MAX_EVERY_DAYS = 3650
 MAX_JOBS = 200
 MAX_ROOM_TASKS = 100
+MAX_NOTE = 500  # characters in a job's or task's note (BR-NOTE-01)
 MAX_ROOM_LOG = 50  # finished room projects kept (BR-ROOM-07)
 
 # Job status (BR-JOB-03)
@@ -65,6 +66,14 @@ def parse_ts(value: Any) -> datetime | None:
     return ts if ts.tzinfo else None
 
 
+def clean_note(value: Any) -> str:
+    """A note keeps its line breaks but not trailing space, and has a length limit."""
+    note = "\n".join(line.rstrip() for line in str(value or "").strip().splitlines())
+    if len(note) > MAX_NOTE:
+        raise HouseholdError(f"A note can be up to {MAX_NOTE} characters")
+    return note
+
+
 def soon_days(every_days: int) -> int:
     """How many days before it's due a job shows as 'due soon': about a sixth of its
     interval, at least a day and at most a week."""
@@ -82,7 +91,10 @@ def normalise(data: dict[str, Any]) -> dict[str, Any]:
     for job in data["jobs"]:
         job.setdefault("owner", None)
         job.setdefault("last_done_by", None)
+        job.setdefault("note", "")
     _migrate_rooms(data)
+    for task in data["room_tasks"]:
+        task.setdefault("note", "")
     return data
 
 
@@ -173,6 +185,7 @@ class HouseholdModel:
         area_id: str | None = None,
         owner: str | None = None,
         last_done: datetime | None = None,
+        note: str | None = None,
     ) -> dict[str, Any]:
         """BR-JOB-01: a named job, repeating every N days, optionally in a room and owned."""
         name = clean(name)
@@ -192,6 +205,7 @@ class HouseholdModel:
             # Never done: due straight away (BR-JOB-02).
             "last_done": last_done.isoformat() if last_done else None,
             "last_done_by": None,
+            "note": clean_note(note),
         }
         self.jobs.append(job)
         return job
@@ -211,6 +225,8 @@ class HouseholdModel:
         for key in ("area_id", "owner"):
             if key in changes:
                 job[key] = changes[key] or None
+        if changes.get("note") is not None:
+            job["note"] = clean_note(changes["note"])
         return job
 
     def remove_job(self, ref: str) -> dict[str, Any]:
@@ -286,7 +302,7 @@ class HouseholdModel:
             raise HouseholdError(f"There's no room task called '{clean(ref)}'")
         return task
 
-    def add_room_task(self, area_id: str | None, name: str) -> dict[str, Any]:
+    def add_room_task(self, area_id: str | None, name: str, note: str | None = None) -> dict[str, Any]:
         """BR-ROOM-02: add a task to any room's list, at any time. If that room's project
         is being planned, the task is picked for it too. If it's under way, the task
         waits for the room's next turn (the project itself doesn't change)."""
@@ -301,22 +317,28 @@ class HouseholdModel:
         if len(self.tasks_for(area_id)) >= MAX_ROOM_TASKS:
             raise HouseholdError(f"A room can have up to {MAX_ROOM_TASKS} tasks")
         task = {"id": _new_id(), "area_id": area_id, "name": name, "created": self._ts(),
-                "last_done": None, "last_done_by": None, "times_done": 0}
+                "last_done": None, "last_done_by": None, "times_done": 0, "note": clean_note(note)}
         self.room_tasks.append(task)
         project = self.project
         if project and project["area_id"] == area_id and project["state"] == PLANNING:
             project["task_ids"].append(task["id"])
         return task
 
-    def rename_room_task(self, ref: str, name: str, area_id: str | None = None) -> dict[str, Any]:
-        """BR-ROOM-02: reword a task; it changes everywhere, including a project under way."""
+    def rename_room_task(
+        self, ref: str, name: str | None = None, area_id: str | None = None, note: str | None = None
+    ) -> dict[str, Any]:
+        """BR-ROOM-02, BR-NOTE-01: reword a task or change its note. It changes everywhere,
+        including a project under way."""
         task = self.require_room_task(ref, area_id)
-        name = clean(name)
-        if not name:
-            raise HouseholdError("Give the task a name")
-        if any(t is not task and norm(t["name"]) == norm(name) for t in self.tasks_for(task["area_id"])):
-            raise HouseholdError(f"'{name}' is already on this room's list")
-        task["name"] = name
+        if name is not None:
+            name = clean(name)
+            if not name:
+                raise HouseholdError("Give the task a name")
+            if any(t is not task and norm(t["name"]) == norm(name) for t in self.tasks_for(task["area_id"])):
+                raise HouseholdError(f"'{name}' is already on this room's list")
+            task["name"] = name
+        if note is not None:
+            task["note"] = clean_note(note)
         return task
 
     def remove_room_task(self, ref: str, area_id: str | None = None) -> dict[str, Any]:

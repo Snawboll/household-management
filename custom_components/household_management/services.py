@@ -43,7 +43,7 @@ def _add_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str
     last = d.get("last_done")
     if last is not None and last.tzinfo is None:
         last = last.replace(tzinfo=dt_util.get_default_time_zone())
-    job = m.run(lambda model: model.add_job(d["name"], d["every_days"], area, owner, last))
+    job = m.run(lambda model: model.add_job(d["name"], d["every_days"], area, owner, last, d.get("note")))
     return {"job_id": job["id"], **_describe(m, job)}
 
 
@@ -57,6 +57,8 @@ def _update_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[
         changes["area_id"] = m.area_id(d["room"])
     if "owner" in d:
         changes["owner"] = _owner(m, d)
+    if "note" in d:
+        changes["note"] = d["note"] or ""
     job = m.run(lambda model: model.update_job(d["job"], **changes))
     return _describe(m, job)
 
@@ -91,7 +93,7 @@ def _task(m: HouseholdManager, task: dict[str, Any]) -> dict[str, Any]:
 
 
 def _add_room_task(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    task = m.run(lambda model: model.add_room_task(_room(m, d), d["name"]))
+    task = m.run(lambda model: model.add_room_task(_room(m, d), d["name"], d.get("note")))
     project = m.model.project
     return {**_task(m, task), "in_project": bool(project and task["id"] in project["task_ids"])}
 
@@ -102,7 +104,10 @@ def _remove_room_task(m: HouseholdManager, d: dict[str, Any], by: str | None) ->
 
 
 def _rename_room_task(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    return _task(m, m.run(lambda model: model.rename_room_task(d["task"], d["name"], _room(m, d))))
+    if "name" not in d and "note" not in d:
+        raise ServiceValidationError("Give a new name or a note")
+    note = (d["note"] or "") if "note" in d else None
+    return _task(m, m.run(lambda model: model.rename_room_task(d["task"], d.get("name"), _room(m, d), note)))
 
 
 def _select_room_task(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
@@ -152,6 +157,7 @@ SERVICES: dict[str, tuple[dict, Handler]] = {
             vol.Optional("room"): cv.string,
             vol.Optional("owner"): OWNER,
             vol.Optional("last_done"): cv.datetime,
+            vol.Optional("note"): vol.Any(None, cv.string),
         },
         _add_job,
     ),
@@ -162,16 +168,25 @@ SERVICES: dict[str, tuple[dict, Handler]] = {
             vol.Optional("every_days"): EVERY,
             vol.Optional("room"): vol.Any(None, cv.string),
             vol.Optional("owner"): OWNER,
+            vol.Optional("note"): vol.Any(None, cv.string),
         },
         _update_job,
     ),
     "remove_job": (JOB, _remove_job),
     "complete_job": (JOB, _complete_job),
     "set_room": ({vol.Optional("room"): cv.string}, _set_room),
-    "add_room_task": ({vol.Required("name"): cv.string, vol.Optional("room"): cv.string}, _add_room_task),
+    "add_room_task": (
+        {vol.Required("name"): cv.string, vol.Optional("room"): cv.string, vol.Optional("note"): vol.Any(None, cv.string)},
+        _add_room_task,
+    ),
     "remove_room_task": ({vol.Required("task"): cv.string, vol.Optional("room"): cv.string}, _remove_room_task),
     "rename_room_task": (
-        {vol.Required("task"): cv.string, vol.Required("name"): cv.string, vol.Optional("room"): cv.string},
+        {
+            vol.Required("task"): cv.string,
+            vol.Optional("name"): cv.string,
+            vol.Optional("note"): vol.Any(None, cv.string),
+            vol.Optional("room"): cv.string,
+        },
         _rename_room_task,
     ),
     "select_room_task": ({vol.Required("task"): cv.string, vol.Optional("selected", default=True): cv.boolean}, _select_room_task),

@@ -36,11 +36,11 @@ async def people(hass, hass_admin_user):
 
 async def test_job_is_a_device_in_its_room(hass, entry, rooms, people):  # BR-JOB-01..04
     r = await call(hass, "add_job", response=True, name="Wipe out the fridge", every_days=7,
-                   room="Kitchen", owner="person.kelsie")
+                   room="Kitchen", owner="person.kelsie", note="Bin the old jars too")
     await hass.async_block_till_done()
     assert r["status"] == "due" and r["room"] == "Kitchen"
     state = hass.states.get("sensor.wipe_out_the_fridge")
-    assert state.state == "due" and state.attributes["owner"] == "person.kelsie"
+    assert state.state == "due" and state.attributes["owner"] == "person.kelsie" and state.attributes["note"] == "Bin the old jars too"
     assert state.attributes["room"] == "Kitchen"
     ent = er.async_get(hass).async_get("sensor.wipe_out_the_fridge")
     device = dr.async_get(hass).async_get(ent.device_id)
@@ -124,6 +124,11 @@ async def test_room_project_through_todo_and_select(hass, entry, rooms, people):
     await hass.async_block_till_done()
     assert not finished  # ticking doesn't move on by itself
     await call(hass, "rename_room_task", task="Sort the cupboard", name="Sort the TV cupboard")
+    await call(hass, "rename_room_task", task="Sort the TV cupboard", note="Cables go in the blue box")
+    items = await hass.services.async_call("todo", "get_items", {"entity_id": "todo.household_room_project"},
+                                           blocking=True, return_response=True)
+    tv = next(i for i in items["todo.household_room_project"]["items"] if i["summary"] == "Sort the TV cupboard")
+    assert tv["description"] == "Cables go in the blue box"
     r = await call(hass, "finish_room_project", response=True)
     assert finished[-1].data["done"] == ["Wipe the skirting boards"]
     assert r["finished"]["not_done"] == ["Sort the TV cupboard"] and r["finished"]["room"] == "Lounge"

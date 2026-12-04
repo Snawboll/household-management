@@ -62,24 +62,30 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await card.locator("#f-name").fill("Vacuum the couch");
   await card.locator("#f-every").selectOption("14");
   await card.locator("#f-room").selectOption({ label: "Lounge" });
+  await card.locator("#f-note").fill("Lift the cushions out first");
   await shot("2-new-job");
   await click("#dlg [data-action=save-job]");
   await expect(/Added Vacuum the couch/, "job added");
+  await expect(/📝 Lift the cushions out first/, "job note shown");
 
   // Rooms: plan the Lounge by picking from its list.
   await expect(/Plan the Bathroom/, "suggests a room");
   await card.locator("select[data-change=pick-room]").selectOption({ label: "Lounge" });
   await expect(/Planning/, "planning");
   await expect(/has no tasks yet/, "empty list");
+  await click("[data-action=start]");
+  await expect(/No tasks selected/, "start needs a task picked");
+  await shot("2b-start-needs-a-task");
   for (const t of ["Wipe the skirting boards", "Wash the cushion covers", "Dust the shelves"]) {
     await card.locator("#task-name").fill(t);
     await card.locator("#task-name").press("Enter");
     await expect(new RegExp(t), "task added");
   }
-  await expect(/Start with 3 tasks/, "all three picked");
+  await expect(/Planning · 3 picked/, "all three picked");
+  if (/No tasks selected/.test(await text())) throw new Error("error still shown after picking");
   if (await card.locator("#body #task-name").inputValue()) throw new Error("add box not cleared after adding");
   await card.locator(".row", { hasText: "Dust the shelves" }).locator("[data-action=pick]").click();
-  await expect(/Start with 2 tasks/, "one unpicked");
+  await expect(/Planning · 2 picked/, "one unpicked");
   await shot("3-room-planning");
   await click("[data-action=start]");
   await expect(/Started today/, "started, no deadline");
@@ -95,8 +101,10 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await expect(/Edit task/, "task sheet");
   if (await card.locator("#dlg [data-action=delete-task]").count()) throw new Error("delete offered for a locked task");
   await card.locator("#t-name").fill("Wash the couch cushion covers");
+  await card.locator("#t-note").fill("Cold wash, then air dry\nZips closed");
   await click("#dlg [data-action=save-task]");
   await expect(/Wash the couch cushion covers/, "renamed");
+  await expect(/📝 Cold wash, then air dry/, "note shown under the task");
   await card.locator(".room .tick").first().click();
   await expect(/1\/2/, "ticked");
   await shot("4-room-active");

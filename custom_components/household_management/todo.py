@@ -25,7 +25,8 @@ async def async_setup_entry(
 class RoomProjectList(ProjectEntity, TodoListEntity):
     _attr_translation_key = "room_project_list"
     _attr_supported_features = (
-        TodoListEntityFeature.CREATE_TODO_ITEM
+        TodoListEntityFeature.SET_DESCRIPTION_ON_ITEM
+        | TodoListEntityFeature.CREATE_TODO_ITEM
         | TodoListEntityFeature.UPDATE_TODO_ITEM
         | TodoListEntityFeature.DELETE_TODO_ITEM
     )
@@ -42,6 +43,7 @@ class RoomProjectList(ProjectEntity, TodoListEntity):
             TodoItem(
                 uid=t["id"],
                 summary=t["name"],
+                description=t.get("note") or None,
                 status=TodoItemStatus.COMPLETED if t["done"] else TodoItemStatus.NEEDS_ACTION,
             )
             for t in project["tasks"]
@@ -51,7 +53,7 @@ class RoomProjectList(ProjectEntity, TodoListEntity):
         return person_for_user(self.hass, self._context.user_id if self._context else None)
 
     async def async_create_todo_item(self, item: TodoItem) -> None:
-        self.manager.run(lambda m: m.add_room_task(None, item.summary or ""))
+        self.manager.run(lambda m: m.add_room_task(None, item.summary or "", item.description))
 
     async def async_update_todo_item(self, item: TodoItem) -> None:
         by = self._by()
@@ -60,6 +62,8 @@ class RoomProjectList(ProjectEntity, TodoListEntity):
             task = m.require_room_task(item.uid)
             if item.summary and item.summary != task["name"]:
                 m.rename_room_task(item.uid, item.summary)
+            if item.description is not None and item.description != task.get("note", ""):
+                m.rename_room_task(item.uid, note=item.description)
             if item.status is not None:
                 m.set_task_done(item.uid, item.status == TodoItemStatus.COMPLETED, by)
 
