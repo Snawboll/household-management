@@ -79,6 +79,16 @@ remove_room_task:
       required: true
       selector:
         text:
+rename_room_task:
+  fields:
+    task:
+      required: true
+      selector:
+        text:
+    name:
+      required: true
+      selector:
+        text:
 set_room_task:
   fields:
     task:

@@ -142,7 +142,7 @@
     },
     "remove_room_task": {
       "name": "Remove room task",
-      "description": "Remove a task while the room project is being planned.",
+      "description": "Take a task off the room project's list, before or after it has started.",
       "fields": {
         "task": {
           "name": "Task",
@@ -152,7 +152,7 @@
     },
     "set_room_task": {
       "name": "Tick room task",
-      "description": "Tick (or untick) a room project task. Ticking the last one finishes the room.",
+      "description": "Tick (or untick) a room project task. Finishing the room is a separate step.",
       "fields": {
         "task": {
           "name": "Task",
@@ -176,11 +176,25 @@
     },
     "finish_room_project": {
       "name": "Finish room project",
-      "description": "Close this room (finished or skipped). Unfinished tasks are kept for its next turn.",
+      "description": "Finish this room. Tasks not ticked are recorded as not done, kept in the room log, and come back on the room's next turn.",
       "fields": {
         "next": {
           "name": "Next room",
           "description": "Move on to the room done longest ago (default yes)."
+        }
+      }
+    },
+    "rename_room_task": {
+      "name": "Rename room task",
+      "description": "Reword a task on the room project's list. Works after the project has started too.",
+      "fields": {
+        "task": {
+          "name": "Task",
+          "description": "The task's name or id."
+        },
+        "name": {
+          "name": "New name",
+          "description": "The new wording."
         }
       }
     }

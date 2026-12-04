@@ -78,3 +78,5 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
     assert vac is not None and vac.attributes["room"] == "Lounge" and vac.attributes["every_days"] == 14
     finished = hass.states.get("sensor.household_room_project")
     assert finished.state == "planning" and finished.attributes["room"] != "Lounge"  # moved on
+    entry_data = hass.config_entries.async_entries(DOMAIN)[0].runtime_data.model.data
+    assert entry_data["room_log"][-1]["not_done"] == ["Wash the couch cushion covers"]

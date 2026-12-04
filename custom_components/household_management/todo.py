@@ -55,16 +55,14 @@ class RoomProjectList(ProjectEntity, TodoListEntity):
     async def async_update_todo_item(self, item: TodoItem) -> None:
         by = self._by()
 
-        def apply(m) -> dict | None:
+        def apply(m) -> None:
             task = m._require_task(item.uid)
             if item.summary and item.summary != task["name"]:
                 m.rename_task(item.uid, item.summary)
             if item.status is not None:
-                return m.set_task_done(item.uid, item.status == TodoItemStatus.COMPLETED, by)
-            return None
+                m.set_task_done(item.uid, item.status == TodoItemStatus.COMPLETED, by)
 
-        if self.manager.run(apply):
-            self.manager.move_to_next_room()
+        self.manager.run(apply)
 
     async def async_delete_todo_items(self, uids: list[str]) -> None:
         def apply(m) -> None:

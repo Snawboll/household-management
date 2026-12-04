@@ -93,10 +93,13 @@ def _remove_room_task(m: HouseholdManager, d: dict[str, Any], by: str | None) ->
 
 
 def _set_room_task(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    finished = m.run(lambda model: model.set_task_done(d["task"], d.get("done", True), by))
-    if finished:
-        m.move_to_next_room()
-    return {"finished": _record(m, finished) if finished else None, "project": _project(m)}
+    m.run(lambda model: model.set_task_done(d["task"], d.get("done", True), by))
+    return _project(m)
+
+
+def _rename_room_task(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    m.run(lambda model: model.rename_task(d["task"], d["name"]))
+    return _project(m)
 
 
 def _start(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
@@ -106,7 +109,7 @@ def _start(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, 
 
 def _finish(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
     """BR-ROOM-04/06: close this room (or skip it) and move on to the next."""
-    record = m.run(lambda model: model.finish_project())
+    record = m.run(lambda model: model.finish_project(by))
     if d.get("next", True):
         m.move_to_next_room()
     return {"finished": _record(m, record), "project": _project(m)}
@@ -154,6 +157,7 @@ SERVICES: dict[str, tuple[dict, Handler]] = {
     "set_room": ({vol.Optional("room"): cv.string}, _set_room),
     "add_room_task": ({vol.Required("name"): cv.string}, _add_room_task),
     "remove_room_task": ({vol.Required("task"): cv.string}, _remove_room_task),
+    "rename_room_task": ({vol.Required("task"): cv.string, vol.Required("name"): cv.string}, _rename_room_task),
     "set_room_task": ({vol.Required("task"): cv.string, vol.Optional("done", default=True): cv.boolean}, _set_room_task),
     "start_room_project": ({vol.Optional("days", default=14): vol.All(vol.Coerce(int), vol.Range(min=1, max=90))}, _start),
     "finish_room_project": ({vol.Optional("next", default=True): cv.boolean}, _finish),

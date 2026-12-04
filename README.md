@@ -5,8 +5,9 @@ A Home Assistant integration for keeping a house ticking over, built around two 
 - **Regular jobs.** Each job repeats every so many days, counted from when it was *last done*.
   Doing one late restarts its clock, so missed days never pile up into a wall of overdue jobs.
 - **A room project.** One room at a time: choose a short list of tidy-up and organising jobs,
-  start it (the list then locks, no new jobs until it's done), tick them off, then move on to
-  the room that was done longest ago. Anything you skip waits for that room's next turn.
+  start it (no new jobs until it's done, though you can reword or remove them), tick them off, then
+  confirm to move on to the room that was done longest ago. Anything not done is recorded under
+  **Past rooms** and comes back on that room's next turn.
 
 Rooms are your Home Assistant **areas**.
 
@@ -24,7 +25,7 @@ Rooms are your Home Assistant **areas**.
 Events: `household_management_job_done`, `household_management_room_finished`.
 
 Actions: `add_job`, `update_job`, `remove_job`, `complete_job`, `set_room`, `add_room_task`,
-`remove_room_task`, `set_room_task`, `start_room_project`, `finish_room_project`.
+`remove_room_task`, `rename_room_task`, `set_room_task`, `start_room_project`, `finish_room_project`.
 See *Developer tools → Actions* for their fields.
 
 ## The card

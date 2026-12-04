@@ -22,6 +22,7 @@ import uuid
 MAX_EVERY_DAYS = 3650
 MAX_JOBS = 200
 MAX_TASKS = 30
+MAX_ROOM_LOG = 50  # finished room projects kept (BR-ROOM-07)
 DEFAULT_PROJECT_DAYS = 14
 
 # Job status (BR-JOB-03)
@@ -71,7 +72,7 @@ def soon_days(every_days: int) -> int:
 
 
 def default_data() -> dict[str, Any]:
-    return {"jobs": [], "project": None, "room_history": {}, "room_backlog": {}}
+    return {"jobs": [], "project": None, "room_history": {}, "room_backlog": {}, "room_log": []}
 
 
 def normalise(data: dict[str, Any]) -> dict[str, Any]:
@@ -288,17 +289,20 @@ class HouseholdModel:
         raise HouseholdError(f"'{clean(ref)}' isn't on this room's list")
 
     def remove_task(self, ref: str) -> None:
+        """BR-ROOM-08: a task can be taken off the list at any time; only adding is locked."""
         project = self._require_project()
-        if project["state"] != PLANNING:
-            raise HouseholdError("This room's list is locked until it's finished")
         task = self._require_task(ref)
         project["tasks"] = [t for t in project["tasks"] if t is not task]
 
     def rename_task(self, ref: str, name: str) -> dict[str, Any]:
+        """BR-ROOM-08: a task can be reworded at any time."""
+        project = self._require_project()
         task = self._require_task(ref)
         name = clean(name)
         if not name:
             raise HouseholdError("Give the task a name")
+        if any(t is not task and norm(t["name"]) == norm(name) for t in project["tasks"]):
+            raise HouseholdError(f"'{name}' is already on this room's list")
         task["name"] = name
         return task
 
@@ -316,29 +320,35 @@ class HouseholdModel:
         project["deadline"] = (self._today() + timedelta(days=int(days))).isoformat()
         return project
 
-    def set_task_done(self, ref: str, done: bool, by: str | None = None) -> dict[str, Any] | None:
-        """Tick a task. When the last one of a started project is done, the room is
-        finished (BR-ROOM-04). Returns the finished record if that happened."""
-        project = self._require_project()
+    def set_task_done(self, ref: str, done: bool, by: str | None = None) -> dict[str, Any]:
+        """Tick (or untick) a task. Ticking the last one doesn't move on by itself: the
+        room is finished only when someone confirms it (BR-ROOM-04)."""
+        self._require_project()
         task = self._require_task(ref)
         task["done"] = bool(done)
         task["done_by"] = (by or None) if done else None
-        if project["state"] == ACTIVE and all(t["done"] for t in project["tasks"]):
-            return self.finish_project()
-        return None
+        return task
 
-    def finish_project(self) -> dict[str, Any]:
-        """BR-ROOM-04: close the room. Unfinished tasks are kept for its next turn."""
+    def finish_project(self, by: str | None = None) -> dict[str, Any]:
+        """BR-ROOM-04/07: close the room. Tasks not ticked are recorded as not done, kept
+        in the room log, and come back on the room's next turn (BR-ROOM-05)."""
         project = self._require_project()
         record = {
+            "id": _new_id(),
             "area_id": project["area_id"],
+            "started": project.get("started"),
+            "deadline": project.get("deadline"),
             "finished": self._ts(),
-            "done": [t["name"] for t in project["tasks"] if t["done"]],
-            "left": [t["name"] for t in project["tasks"] if not t["done"]],
+            "finished_by": by or None,
+            "done": [{"name": t["name"], "by": t.get("done_by")} for t in project["tasks"] if t["done"]],
+            "not_done": [t["name"] for t in project["tasks"] if not t["done"]],
         }
         self.data["room_history"][project["area_id"]] = record["finished"]
+        log = self.data["room_log"]
+        log.append(record)
+        del log[:-MAX_ROOM_LOG]
         self._put_aside()
-        self._fire(EVENT_ROOM_FINISHED, record)
+        self._fire(EVENT_ROOM_FINISHED, {**record, "done": [d["name"] for d in record["done"]]})
         return record
 
     def next_room(self, area_ids: list[str]) -> str | None:
@@ -373,4 +383,5 @@ class HouseholdModel:
             "project": self.describe_project(),
             "room_history": dict(self.data["room_history"]),
             "room_backlog": {k: list(v) for k, v in self.data["room_backlog"].items()},
+            "room_log": list(reversed(self.data["room_log"][-20:])),  # newest first
         }

@@ -77,16 +77,35 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   }
   await shot("3-room-planning");
   await click("[data-action=start]");
-  await expect(/list locked/, "started");
+  await expect(/no new jobs until/, "started");
   await expect(/0\/2/, "progress");
   if (await card.locator("#task-name").count()) throw new Error("add box still shown on a locked list");
+  // Edit a task on the started list.
+  await card.locator(".room .main", { hasText: "Wash the cushion covers" }).click();
+  await expect(/Edit job/, "task sheet");
+  await card.locator("#t-name").fill("Wash the couch cushion covers");
+  await click("#dlg [data-action=save-task]");
+  await expect(/Wash the couch cushion covers/, "task renamed");
   await card.locator(".room .tick").first().click();
   await expect(/1\/2/, "ticked");
   await shot("4-room-active");
-  await card.locator(".room .tick").nth(1).click();
-  await expect(/Lounge done/, "room finished");
-  await expect(/Start on the|Planning/, "moved on");
-  await shot("5-next-room");
+  // Finishing asks first, and shows what won't be done.
+  await click("[data-action=finish]");
+  await expect(/Finish the Lounge\?/, "confirm sheet");
+  await expect(/Not done/, "not-done list");
+  await shot("5-finish-confirm");
+  await click("#dlg [data-action=close]");
+  await expect(/1\/2/, "still on the Lounge after 'Not yet'");
+  await click("[data-action=finish]");
+  await click("#dlg [data-action=finish-confirm]");
+  await expect(/Lounge finished/, "room finished");
+  await expect(/Planning/, "moved on");
+  // Past rooms shows it, with the not-done job.
+  await click("[data-action=toggle-past]");
+  await expect(/1 done · 1 not done/, "past room listed");
+  await click("[data-action=past-room]");
+  await expect(/✗ Wash the couch cushion covers/, "not done shown");
+  await shot("6-past-room");
 
   console.log(JSON.stringify({ ok: true, errors }));
   await browser.close();

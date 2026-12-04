@@ -1,6 +1,6 @@
 # Household Management: requirements
 
-**Status:** v0.1, basic version (Dec 2026).
+**Status:** v0.2 (Dec 2026). v0.2: tasks editable after starting, finishing a room is confirmed, not-done tasks are logged.
 
 ## Jobs (BR-JOB)
 | ID | Requirement |
@@ -15,9 +15,11 @@
 |---|---|
 | BR-ROOM-01 | There is at most one room project. It is **planning** or **active**. |
 | BR-ROOM-02 | Picking a room plans a project for it. Picking another room puts the current one aside. |
-| BR-ROOM-03 | Tasks are added or removed only while planning. **Start** locks the list and sets a deadline (default 14 days). |
-| BR-ROOM-04 | Ticking the last task of an active project finishes the room (fires `household_management_room_finished`). It can also be finished or skipped by hand. |
+| BR-ROOM-03 | Tasks are added only while planning. **Start** locks the list against new tasks and sets a deadline (default 14 days). |
+| BR-ROOM-04 | A room is finished only when someone confirms it: the card shows what's done and what isn't, and which room is next. Ticking the last task doesn't move on by itself. Fires `household_management_room_finished`. |
 | BR-ROOM-05 | Unfinished tasks of a finished, skipped or put-aside room come back when that room is next planned. |
+| BR-ROOM-07 | When a room is finished, tasks not ticked are recorded as **not done**. The last 50 finished rooms are kept (room, dates, who finished it, done with who did each, not done) and shown under **Past rooms**. |
+| BR-ROOM-08 | Tasks on the current room's list can be reworded or removed at any time, before or after starting. |
 | BR-ROOM-06 | After a room is finished, the next room is planned: the one finished longest ago (never-done rooms first, in name order). |
 
 ## Card (BR-UI)

@@ -20,6 +20,8 @@ def snapshot(manager) -> dict[str, Any]:
         job["room"] = names.get(job.get("area_id"))
     if snap["project"]:
         snap["project"]["room"] = names.get(snap["project"]["area_id"])
+    for record in snap["room_log"]:
+        record["room"] = names.get(record["area_id"])
     ids = [a["area_id"] for a in manager.areas()]
     nxt = manager.model.next_room(ids)
     return {

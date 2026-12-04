@@ -114,13 +114,18 @@ async def test_room_project_through_todo_and_select(hass, entry, rooms, people):
     await hass.services.async_call("todo", "update_item", {"entity_id": "todo.household_room_project",
                                    "item": "Sort the cupboard", "status": "completed"}, blocking=True)
     await hass.async_block_till_done()
-    assert finished and finished[-1].data["done"] == ["Wipe the skirting boards", "Sort the cupboard"]
+    assert not finished  # ticking the last one doesn't move on by itself
+    assert hass.states.get("sensor.household_room_project").attributes["done"] == 2
+    await call(hass, "rename_room_task", task="Sort the cupboard", name="Sort the TV cupboard")
+    r = await call(hass, "finish_room_project", response=True)
+    assert finished[-1].data["done"] == ["Wipe the skirting boards", "Sort the TV cupboard"]
+    assert r["finished"]["not_done"] == [] and r["finished"]["room"] == "Lounge"
     # It moves on to the room done longest ago (never done first, in name order).
     state = hass.states.get("sensor.household_room_project")
     assert state.state == "planning" and state.attributes["room"] == "Kitchen"
     await call(hass, "add_room_task", name="Clean the oven")
     r = await call(hass, "finish_room_project", response=True)  # skip it, move on
-    assert r["finished"]["left"] == ["Clean the oven"] and r["project"]["room"] == "Study"
+    assert r["finished"]["not_done"] == ["Clean the oven"] and r["project"]["room"] == "Study"
     r = await call(hass, "set_room", response=True)  # no room given: the one finished longest ago
     assert r["room"] == "Lounge"
     r = await call(hass, "set_room", response=True, room="Kitchen")
@@ -136,6 +141,7 @@ async def test_websocket_snapshot(hass, entry, rooms, people, hass_ws_client):
     assert event["jobs"][0]["name"] == "Gutters" and event["jobs"][0]["room"] == "Lounge"
     assert [a["name"] for a in event["areas"]] == ["Kitchen", "Lounge", "Study"]
     assert event["next_room"]["room"] == "Kitchen"
+    assert event["room_log"] == []
     assert {p["entity_id"] for p in event["people"]} == {"person.elijah", "person.kelsie"}
 
 

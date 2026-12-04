@@ -63,6 +63,9 @@
     },
     "finish_room_project": {
       "service": "mdi:flag-checkered"
+    },
+    "rename_room_task": {
+      "service": "mdi:pencil"
     }
   }
 }

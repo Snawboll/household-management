@@ -9,7 +9,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 
@@ -82,6 +82,8 @@ const STYLE = `
   .dlg .row2 .btn { flex: 1; }
   .dlg .pair { display: flex; gap: 8px; }
   .dlg .pair > * { flex: 1; }
+  .dlg .li { padding: 6px 2px; border-bottom: 1px solid var(--divider-color); }
+  .dlg .li.nd { color: var(--secondary-text-color); }
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #323232; color: #fff; padding: 12px 16px; border-radius: 8px; z-index: 20; max-width: 90vw; }
   .toast[hidden] { display: none; }
 `;
@@ -224,6 +226,7 @@ class HouseholdManagementCard extends HTMLElement {
       }
     }
     html += this._roomBlock();
+    html += this._pastRooms();
     const body = this.shadowRoot.getElementById("body");
     const typing = body.querySelector("#task-name");
     const draft = typing?.value || "";
@@ -271,7 +274,7 @@ class HouseholdManagementCard extends HTMLElement {
       return `<div class="ghead">Room project</div>
         <div class="room"><h3>🧹 ${esc(p.room || "Room")}<span class="chip">Planning</span></h3>
           <div class="meta">Choose the jobs for this room, then start. Once started, the list is locked until it's done.</div>
-          ${tasks.map((t) => `<div class="row"><div class="main"><div class="name">${esc(t.name)}</div></div>
+          ${tasks.map((t) => `<div class="row"><div class="main" data-action="edit-task" data-id="${esc(t.id)}"><div class="name">${esc(t.name)}</div></div>
             <button class="x" data-action="remove-task" data-id="${esc(t.id)}" aria-label="Remove ${esc(t.name)}">✕</button></div>`).join("")}
           <div class="add"><input id="task-name" placeholder="Add a job for this room…" autocomplete="off" enterkeyhint="done" data-enter="add-task">
             <button class="btn" data-action="add-task">Add</button></div>
@@ -285,12 +288,70 @@ class HouseholdManagementCard extends HTMLElement {
     return `<div class="ghead">Room project</div>
       <div class="room"><h3>🧹 ${esc(p.room || "Room")}<span class="chip active">${p.done_count}/${p.total}</span></h3>
         <div class="bar"><span style="width:${pct}%"></span></div>
-        <div class="meta">${esc(deadline)}${p.deadline ? ` · ${esc(fmtDay(p.deadline))}` : ""} · list locked</div>
-        ${tasks.map((t) => `<div class="row"><div class="main" data-action="task" data-id="${esc(t.id)}" data-done="${t.done ? 1 : 0}">
+        <div class="meta">${esc(deadline)}${p.deadline ? ` · ${esc(fmtDay(p.deadline))}` : ""} · no new jobs until it's finished · tap a job to edit it</div>
+        ${tasks.map((t) => `<div class="row"><div class="main" data-action="edit-task" data-id="${esc(t.id)}">
             <div class="name" style="${t.done ? "text-decoration:line-through;opacity:.6" : ""}">${esc(t.name)}${t.done ? this._initials(t.done_by) : ""}</div></div>
           <button class="tick ${t.done ? "on" : ""}" data-action="task" data-id="${esc(t.id)}" data-done="${t.done ? 1 : 0}" aria-label="${t.done ? "Untick" : "Tick"} ${esc(t.name)}">✓</button></div>`).join("")}
-        <div class="actions"><button class="btn" data-action="finish">${p.done_count < p.total ? "Skip to the next room" : "Finish room"}</button></div>
+        <div class="actions"><button class="btn ${p.total && p.done_count === p.total ? "primary" : ""}" data-action="finish">${p.done_count < p.total ? "Finish room early…" : "Finish room…"}</button></div>
       </div>`;
+  }
+
+  _pastRooms() {
+    // BR-ROOM-07: finished rooms, newest first, with what was and wasn't done.
+    const log = this._data.room_log || [];
+    if (!log.length) return "";
+    let html = `<div class="ghead click" data-action="toggle-past">${this._showPast ? "▾" : "▸"} Past rooms<span class="count">${log.length}</span></div>`;
+    if (!this._showPast) return html;
+    return html + log.map((r) => {
+      const nd = r.not_done.length;
+      return `<div class="row"><span class="dot ${nd ? "soon" : "done"}"></span>
+        <div class="main" data-action="past-room" data-id="${esc(r.id)}">
+          <div class="name">${esc(r.room || "Room")}</div>
+          <div class="sub">${esc(fmtDay((r.finished || "").slice(0, 10)))} · ${r.done.length} done${nd ? ` · ${nd} not done` : ""}</div>
+        </div></div>`;
+    }).join("");
+  }
+
+  _finishSheet() {
+    const p = this._data.project;
+    if (!p) return;
+    const done = p.tasks.filter((t) => t.done);
+    const notDone = p.tasks.filter((t) => !t.done);
+    const nxt = this._data.next_room;
+    this.shadowRoot.getElementById("dlg").innerHTML = `
+      <h2>Finish the ${esc(p.room || "room")}?</h2>
+      <div class="sub">${nxt ? `Next up: the ${esc(nxt.room)}.` : ""}</div>
+      ${done.length ? `<label>Done</label>${done.map((t) => `<div class="li">✓ ${esc(t.name)}${this._initials(t.done_by)}</div>`).join("")}` : ""}
+      ${notDone.length ? `<label>Not done</label>${notDone.map((t) => `<div class="li nd">✗ ${esc(t.name)}</div>`).join("")}
+        <div class="sub" style="margin-top:8px">These will be marked not done. You'll see them under Past rooms, and they'll be back on the list next time it's the ${esc(p.room || "room")}'s turn.</div>` : ""}
+      <div class="row2"><button class="btn" data-action="close">Not yet</button>
+        <button class="btn primary" data-action="finish-confirm">Finish and move on</button></div>`;
+    this.shadowRoot.getElementById("sheet").hidden = false;
+  }
+
+  _taskSheet(t) {
+    if (!t) return;
+    const p = this._data.project;
+    this.shadowRoot.getElementById("dlg").innerHTML = `
+      <h2>Edit job</h2>
+      <div class="sub">${esc(p.room || "Room")} project${p.state === "active" ? " · new jobs can't be added until it's finished, but you can reword or remove this one" : ""}</div>
+      <label for="t-name">Job</label>
+      <input id="t-name" value="${esc(t.name)}" data-enter="save-task" data-id="${esc(t.id)}">
+      <div class="row2"><button class="btn danger" data-action="delete-task" data-id="${esc(t.id)}">Remove</button>
+        <button class="btn primary" data-action="save-task" data-id="${esc(t.id)}">Save</button></div>`;
+    this.shadowRoot.getElementById("sheet").hidden = false;
+    this.shadowRoot.getElementById("t-name").focus();
+  }
+
+  _pastSheet(r) {
+    if (!r) return;
+    this.shadowRoot.getElementById("dlg").innerHTML = `
+      <h2>${esc(r.room || "Room")} · ${esc(fmtDay((r.finished || "").slice(0, 10)))}</h2>
+      <div class="sub">${r.started ? `Started ${esc(fmtDay(r.started.slice(0, 10)))}` : ""}${r.deadline ? ` · deadline ${esc(fmtDay(r.deadline))}` : ""}</div>
+      ${r.done.length ? `<label>Done</label>${r.done.map((d) => `<div class="li">✓ ${esc(d.name)}${this._initials(d.by)}</div>`).join("")}` : ""}
+      ${r.not_done.length ? `<label>Not done</label>${r.not_done.map((n) => `<div class="li nd">✗ ${esc(n)}</div>`).join("")}` : ""}
+      <div class="row2"><button class="btn" data-action="close">Close</button></div>`;
+    this.shadowRoot.getElementById("sheet").hidden = false;
   }
 
   // ------------------------------------------------------------- actions
@@ -354,20 +415,40 @@ class HouseholdManagementCard extends HTMLElement {
         return;
       case "task": {
         const r = await this._call("set_room_task", { task: id, done: el.dataset.done !== "1" });
-        if (r?.finished) this._toast(`🎉 ${r.finished.room || "Room"} done`);
+        if (r && r.total && r.done_count === r.total) this._toast("All done. Tap Finish room when you're ready to move on");
         return;
       }
-      case "finish": {
-        const p = this._data.project;
-        if (p && p.done_count < p.total && !el.dataset.sure) {
+      case "finish":
+        return this._finishSheet();
+      case "finish-confirm": {
+        this._closeSheet();
+        const r = await this._call("finish_room_project", { next: true });
+        if (r) this._toast(`🎉 ${r.finished?.room || "Room"} finished${r.project ? ` · next up: the ${r.project.room}` : ""}`);
+        return;
+      }
+      case "edit-task":
+        return this._taskSheet(this._data.project?.tasks.find((t) => t.id === id));
+      case "save-task": {
+        const name = v("#t-name");
+        if (!name) return this._toast("Give the job a name");
+        if (await this._call("rename_room_task", { task: id, name })) this._closeSheet();
+        return;
+      }
+      case "delete-task": {
+        if (!el.dataset.sure) {
           el.dataset.sure = "1";
-          el.textContent = `Skip? ${p.total - p.done_count} left will wait for next time`;
+          el.textContent = "Tap again to remove";
           return;
         }
-        const r = await this._call("finish_room_project", { next: true });
-        if (r?.project) this._toast(`Next up: the ${r.project.room}`);
+        this._closeSheet();
+        if (await this._call("remove_room_task", { task: id })) this._toast("Removed");
         return;
       }
+      case "toggle-past":
+        this._showPast = !this._showPast;
+        return this._render();
+      case "past-room":
+        return this._pastSheet((this._data.room_log || []).find((r) => r.id === id));
       default:
         return;
     }

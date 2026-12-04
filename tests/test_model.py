@@ -99,13 +99,47 @@ def test_room_project_locks_once_started(model, events):  # BR-ROOM-01..04
     assert project["state"] == m.ACTIVE and project["deadline"] == "2026-12-17"
     with pytest.raises(m.HouseholdError, match="locked"):
         model.add_task("Clean the windows")
-    with pytest.raises(m.HouseholdError, match="locked"):
-        model.remove_task("Sort the cupboard")
-    assert model.set_task_done("Wipe the skirting boards", True, "person.kelsie") is None
-    record = model.set_task_done("Sort the cupboard", True)
-    assert record["done"] == ["Wipe the skirting boards", "Sort the cupboard"] and record["left"] == []
+    model.set_task_done("Wipe the skirting boards", True, "person.kelsie")
+    model.set_task_done("Sort the cupboard", True)
+    assert model.project is not None  # all ticked, but nothing moves on until it's confirmed
+    record = model.finish_project("person.elijah")
+    assert [d["name"] for d in record["done"]] == ["Wipe the skirting boards", "Sort the cupboard"]
+    assert record["done"][0]["by"] == "person.kelsie" and record["not_done"] == []
+    assert record["finished_by"] == "person.elijah"
     assert model.project is None and events[-1][0] == m.EVENT_ROOM_FINISHED
     assert "lounge" in model.data["room_history"]
+
+
+def test_editing_a_started_list(model):  # BR-ROOM-08
+    model.set_room("lounge")
+    for t in ("Wipe skirting", "Sort cupboard", "Clean windows"):
+        model.add_task(t)
+    model.start_project()
+    model.rename_task("Wipe skirting", "Wipe the skirting boards")
+    with pytest.raises(m.HouseholdError, match="already"):
+        model.rename_task("Sort cupboard", "wipe the skirting boards")
+    model.remove_task("Clean windows")  # taking things off is fine
+    assert [t["name"] for t in model.project["tasks"]] == ["Wipe the skirting boards", "Sort cupboard"]
+    with pytest.raises(m.HouseholdError, match="locked"):
+        model.add_task("Clean windows")  # adding stays locked
+
+
+def test_not_done_tasks_are_logged(model, clock):  # BR-ROOM-07
+    model.set_room("study")
+    model.add_task("Clear the desk")
+    model.add_task("File the papers")
+    model.start_project()
+    model.set_task_done("Clear the desk", True)
+    record = model.finish_project()
+    assert record["not_done"] == ["File the papers"] and record["started"] and record["deadline"]
+    clock.advance(1)
+    model.set_room("kitchen")
+    model.add_task("Oven")
+    model.start_project()
+    model.finish_project()
+    log = model.snapshot()["room_log"]
+    assert [r["area_id"] for r in log] == ["kitchen", "study"]  # newest first
+    assert log[1]["not_done"] == ["File the papers"] and log[0]["not_done"] == ["Oven"]
 
 
 def test_cant_start_empty_and_unfinished_tasks_come_back(model):  # BR-ROOM-05
@@ -116,8 +150,8 @@ def test_cant_start_empty_and_unfinished_tasks_come_back(model):  # BR-ROOM-05
     model.add_task("File the papers")
     model.start_project()
     model.set_task_done("Clear the desk", True)
-    record = model.finish_project()  # skipped with one left
-    assert record["left"] == ["File the papers"]
+    record = model.finish_project()  # finished early with one left
+    assert record["not_done"] == ["File the papers"]
     model.set_room("study")
     assert [t["name"] for t in model.project["tasks"]] == ["File the papers"]
     assert model.project["state"] == m.PLANNING
