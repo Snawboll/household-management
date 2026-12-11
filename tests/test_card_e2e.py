@@ -76,6 +76,10 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
     assert hass.states.get("sensor.change_the_sheets").state == "done"
     vac = hass.states.get("sensor.vacuum_the_couch")
     assert vac is not None and vac.attributes["room"] == "Lounge" and vac.attributes["every_days"] == 14
+    assert vac.attributes["kind"] == "recurring" and vac.attributes["estimate_minutes"] == 15
+    windows = hass.states.get("sensor.clean_the_windows")
+    assert windows.state == "needed" and windows.attributes["kind"] == "adhoc" and windows.attributes["every_days"] is None
+    assert windows.attributes["estimate_minutes"] == 45 and windows.attributes["last_done"] and windows.attributes["room"] == "Lounge"
     finished = hass.states.get("sensor.household_room_project")
     assert finished.state == "planning" and finished.attributes["room"] != "Lounge"  # moved on
     model = hass.config_entries.async_entries(DOMAIN)[0].runtime_data.model

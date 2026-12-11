@@ -19,7 +19,9 @@
         "state": {
           "due": "Due",
           "soon": "Due soon",
-          "done": "Done"
+          "done": "Done",
+          "needed": "Needed",
+          "idle": "Not needed"
         }
       },
       "room_project": {
@@ -50,15 +52,27 @@
   "services": {
     "add_job": {
       "name": "Add job",
-      "description": "Add a regular household job. It's due straight away unless you say when it was last done.",
+      "description": "Add a household job. A recurring job is due straight away unless you say when it was last done. An ad hoc job has no schedule and starts as needed unless you say otherwise.",
       "fields": {
         "name": {
           "name": "Name",
           "description": "What the job is, e.g. Change the sheets."
         },
+        "kind": {
+          "name": "Kind",
+          "description": "Recurring (repeats every so many days) or ad hoc (done when it's needed, no schedule)."
+        },
         "every_days": {
           "name": "Every (days)",
-          "description": "How many days after it's done it's due again."
+          "description": "How many days after it's done it's due again. Required for a recurring job; ignored for an ad hoc one."
+        },
+        "estimate_minutes": {
+          "name": "Estimate (minutes)",
+          "description": "Roughly how long it takes, 1 to 1440 minutes."
+        },
+        "raised": {
+          "name": "Needed now",
+          "description": "Ad hoc jobs only: whether it needs doing now. On by default."
         },
         "room": {
           "name": "Room",
@@ -80,7 +94,7 @@
     },
     "update_job": {
       "name": "Update job",
-      "description": "Change a job's name, how often, room or owner.",
+      "description": "Change a job's name, kind, how often, estimate, room, owner or note.",
       "fields": {
         "job": {
           "name": "Job",
@@ -90,9 +104,17 @@
           "name": "New name",
           "description": "A new name."
         },
+        "kind": {
+          "name": "Kind",
+          "description": "Recurring or ad hoc. Making a job ad hoc clears how often; making it recurring needs how often."
+        },
         "every_days": {
           "name": "Every (days)",
-          "description": "How many days after it's done it's due again."
+          "description": "How many days after it's done it's due again. Recurring jobs only."
+        },
+        "estimate_minutes": {
+          "name": "Estimate (minutes)",
+          "description": "Roughly how long it takes, 1 to 1440 minutes; empty for none."
         },
         "room": {
           "name": "Room",
@@ -120,11 +142,25 @@
     },
     "complete_job": {
       "name": "Complete job",
-      "description": "Mark a job done now. Its next due date counts from today.",
+      "description": "Mark a job done now. A recurring job's next due date counts from today; an ad hoc job goes back to not needed.",
       "fields": {
         "job": {
           "name": "Job",
           "description": "The job's name or id."
+        },
+        "minutes": {
+          "name": "Minutes taken",
+          "description": "How long it took, 1 to 1440 minutes. The last 10 are kept."
+        }
+      }
+    },
+    "raise_job": {
+      "name": "Raise job",
+      "description": "Mark an ad hoc job as needed now. Raising one that's already needed keeps the time it was first raised.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "The ad hoc job's name or id."
         }
       }
     },
@@ -233,6 +269,14 @@
           "name": "Picked",
           "description": "Unpick with false."
         }
+      }
+    }
+  },
+  "selector": {
+    "kind": {
+      "options": {
+        "recurring": "Recurring",
+        "adhoc": "Ad hoc"
       }
     }
   }

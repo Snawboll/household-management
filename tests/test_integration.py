@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import copy
 from datetime import timedelta
+import json
+from pathlib import Path
 
 import pytest
+import voluptuous as vol
 
 from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import async_capture_events, async_fire_time_changed
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_capture_events,
+    async_fire_time_changed,
+)
 
 from custom_components.household_management.const import DOMAIN
 
@@ -165,3 +173,118 @@ async def test_jobs_survive_a_reload(hass, entry, rooms):
         await call(hass, "add_job", name="Attic", every_days=30, room="Attic")
     with pytest.raises(ServiceValidationError, match="isn't a person"):
         await call(hass, "add_job", name="Bins", every_days=7, owner="light.kitchen")
+
+
+# ===================================================================== 0.5.0
+
+FIXTURE = Path(__file__).parent / "fixtures" / "storage_0_4_0.json"
+
+
+async def test_0_4_0_storage_migrates_with_no_loss(hass, hass_storage, freezer):  # NFR-03
+    """Storage written by 0.4.0 itself (tests/fixtures) loads, gains the new fields, and round-trips."""
+    await hass.config.async_set_time_zone("Australia/Sydney")
+    freezer.move_to("2026-12-03 09:00:00+11:00")
+    stored = json.loads(FIXTURE.read_text())
+    entry_id = stored["key"].split(".", 1)[1]
+    old = copy.deepcopy(stored["data"])
+    hass_storage[stored["key"]] = stored
+    reg = ar.async_get(hass)
+    for name in ("Bathroom", "Kitchen", "Lounge", "Main bedroom"):
+        reg.async_create(name)
+    entry = MockConfigEntry(domain=DOMAIN, title="Household", data={"name": "Household"}, unique_id="household",
+                            entry_id=entry_id)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # Same entities, same ids, same states as 0.4.0 would show.
+    ent_reg = er.async_get(hass)
+    expected = {"change_the_sheets": "due", "wipe_out_the_fridge": "done", "clean_the_shower_screen": "done",
+                "clear_the_gutters": "due"}
+    for slug, status in expected.items():
+        state = hass.states.get(f"sensor.{slug}")
+        assert state.state == status, slug
+        assert state.attributes["kind"] == "recurring" and state.attributes["raised"] is None
+        assert state.attributes["estimate_minutes"] is None
+        job = next(j for j in old["jobs"] if j["name"] == state.attributes.get("friendly_name"))
+        assert ent_reg.async_get(f"sensor.{slug}").unique_id == f"{entry_id}_job_{job['id']}_status"
+        assert ent_reg.async_get(f"button.{slug}_done").unique_id == f"{entry_id}_job_{job['id']}_done"
+    sheets = hass.states.get("sensor.change_the_sheets").attributes
+    assert sheets["note"] == "Spare set in the linen cupboard" and sheets["room"] == "Main bedroom"
+    assert sheets["every_days"] == 7 and sheets["owner"] == "person.kelsie"
+
+    # Saved as minor version 2 with nothing lost: every old field is still there, unchanged.
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    saved = hass_storage[stored["key"]]
+    assert (saved["version"], saved["minor_version"]) == (1, 2)
+    new = saved["data"]
+    for before, after in zip(old["jobs"], new["jobs"], strict=True):
+        assert {k: after[k] for k in before} == before
+        assert (after["kind"], after["estimate_minutes"], after["durations"], after["timer"], after["raised"]) == (
+            "recurring", None, [], None, None)
+    for key in ("project", "room_tasks", "room_history", "room_log"):
+        assert new[key] == old[key], key
+    assert new["sessions"] == {} and new["session_log"] == []
+
+    # Round trip: loading what 0.5.0 saved gives the same data back.
+    snapshot = copy.deepcopy(new)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.model.data == snapshot
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass_storage[stored["key"]]["data"] == snapshot
+
+
+async def test_adhoc_jobs_through_actions(hass, entry, rooms, people):  # BR-ADHOC, BR-TIME
+    r = await call(hass, "add_job", response=True, name="Clean the windows", kind="adhoc", room="Lounge",
+                   estimate_minutes=45)
+    await hass.async_block_till_done()
+    assert r["status"] == "needed" and r["next_due"] is None and r["raised_days"] == 0
+    state = hass.states.get("sensor.clean_the_windows")
+    assert state.state == "needed" and state.attributes["kind"] == "adhoc" and state.attributes["estimate_minutes"] == 45
+    assert state.attributes["every_days"] is None and state.attributes["next_due"] is None
+    assert state.attributes["days_until_due"] is None and state.attributes["raised"]
+    assert hass.states.get("button.clean_the_windows_done") is not None
+
+    done = async_capture_events(hass, f"{DOMAIN}_job_done")
+    r = await call(hass, "complete_job", response=True, job="Clean the windows", minutes=50,
+                   context=Context(user_id=people.id))
+    assert r["status"] == "idle" and r["durations"][-1]["minutes"] == 50
+    assert done[-1].data["kind"] == "adhoc" and done[-1].data["minutes"] == 50 and done[-1].data["by"] == "person.elijah"
+    assert hass.states.get("sensor.clean_the_windows").state == "idle"
+    await call(hass, "raise_job", job="Clean the windows")
+    assert hass.states.get("sensor.clean_the_windows").state == "needed"
+
+    # Recurring jobs: every_days is required, and the done event says so.
+    with pytest.raises(ServiceValidationError, match="needs how often"):
+        await call(hass, "add_job", name="Mop the floors")
+    with pytest.raises(vol.Invalid):
+        await call(hass, "add_job", name="Mop the floors", every_days=7, estimate_minutes=1441)
+    await call(hass, "add_job", name="Mop the floors", every_days=7, kind="recurring")
+    await call(hass, "complete_job", job="Mop the floors")
+    assert done[-1].data["kind"] == "recurring" and done[-1].data["minutes"] is None
+    with pytest.raises(ServiceValidationError, match="Only ad hoc"):
+        await call(hass, "raise_job", job="Mop the floors")
+
+    # Kind changes through update_job; the entities stay the same.
+    await call(hass, "update_job", job="Mop the floors", kind="adhoc", estimate_minutes=20)
+    state = hass.states.get("sensor.mop_the_floors")
+    assert state.state == "idle" and state.attributes["every_days"] is None and state.attributes["estimate_minutes"] == 20
+    await call(hass, "update_job", job="Mop the floors", kind="recurring", every_days=7, estimate_minutes=None)
+    state = hass.states.get("sensor.mop_the_floors")
+    assert state.state == "done" and state.attributes["days_until_due"] == 7 and state.attributes["estimate_minutes"] is None
+
+
+async def test_websocket_groups_jobs_by_room(hass, entry, rooms, hass_ws_client):  # BR-UI-03
+    await call(hass, "add_job", name="Gutters", every_days=90)
+    await call(hass, "add_job", name="Clean the windows", kind="adhoc", room="Lounge")
+    await call(hass, "add_job", name="Wipe the benches", every_days=1, room="Kitchen")
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": f"{DOMAIN}/subscribe"})
+    assert (await ws.receive_json())["success"]
+    event = (await ws.receive_json())["event"]
+    names = {j["id"]: j["name"] for j in event["jobs"]}
+    assert [(g["room"], [names[i] for i in g["job_ids"]]) for g in event["job_groups"]] == [
+        ("Kitchen", ["Wipe the benches"]), ("Lounge", ["Clean the windows"]), (None, ["Gutters"])]

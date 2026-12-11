@@ -5,8 +5,14 @@ add_job:
       example: "Change the sheets"
       selector:
         text:
+    kind:
+      selector:
+        select:
+          options:
+            - recurring
+            - adhoc
+          translation_key: kind
     every_days:
-      required: true
       example: "7"
       selector:
         number:
@@ -14,6 +20,17 @@ add_job:
           max: 3650
           mode: box
           unit_of_measurement: days
+    estimate_minutes:
+      selector:
+        number:
+          min: 1
+          max: 1440
+          mode: box
+          unit_of_measurement: min
+    raised:
+      default: true
+      selector:
+        boolean:
     room:
       selector:
         area:
@@ -38,6 +55,13 @@ update_job:
     name:
       selector:
         text:
+    kind:
+      selector:
+        select:
+          options:
+            - recurring
+            - adhoc
+          translation_key: kind
     every_days:
       selector:
         number:
@@ -45,6 +69,13 @@ update_job:
           max: 3650
           mode: box
           unit_of_measurement: days
+    estimate_minutes:
+      selector:
+        number:
+          min: 1
+          max: 1440
+          mode: box
+          unit_of_measurement: min
     room:
       selector:
         area:
@@ -67,6 +98,20 @@ complete_job:
     job:
       required: true
       example: "Change the sheets"
+      selector:
+        text:
+    minutes:
+      selector:
+        number:
+          min: 1
+          max: 1440
+          mode: box
+          unit_of_measurement: min
+raise_job:
+  fields:
+    job:
+      required: true
+      example: "Clean the windows"
       selector:
         text:
 set_room:

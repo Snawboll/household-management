@@ -207,3 +207,165 @@ def test_snapshot_sorts_by_due(model):
 def test_normalise_fills_missing():
     data = m.normalise({"jobs": [{"id": "a", "name": "x", "every_days": 7, "last_done": None}]})
     assert data["project"] is None and data["jobs"][0]["owner"] is None
+
+
+# ===================================================================== 0.5.0
+# Ad hoc jobs (BR-ADHOC), estimates and measured time (BR-TIME), jobs by room (BR-UI-03).
+
+
+def test_new_recurring_job_with_no_last_done_is_due_today(model):  # BR-JOB-02
+    job = model.add_job("Mop the floors", 7)
+    d = model.describe_job(job)
+    assert job["kind"] == m.RECURRING and d["status"] == m.DUE
+    assert d["next_due"] == "2026-12-03" and d["days_until_due"] == 0 and d["raised_days"] is None
+
+
+def test_new_adhoc_job_is_needed_with_no_due_date(model, clock):  # BR-ADHOC-01/02
+    job = model.add_job("Clean the windows", kind="adhoc", area_id="lounge")
+    d = model.describe_job(job)
+    assert job["kind"] == m.ADHOC and job["every_days"] is None
+    assert d["status"] == m.NEEDED and d["next_due"] is None and d["days_until_due"] is None
+    assert job["raised"] == clock.now().isoformat() and d["raised_days"] == 0
+    clock.advance(4)  # how long ago it was raised shows; nothing happens on its own
+    assert model.describe_job(job)["raised_days"] == 4 and model.status(job) == m.NEEDED
+    quiet = model.add_job("Defrost the freezer", 30, kind="ad hoc", raised=False)  # every_days ignored
+    assert quiet["every_days"] is None and quiet["raised"] is None and model.status(quiet) == m.IDLE
+
+
+def test_done_on_a_raised_adhoc_job_makes_it_idle_and_keeps_it(model, events):  # BR-ADHOC-03
+    job = model.add_job("Clean the windows", kind="adhoc")
+    model.complete_job("clean the windows", by="person.kelsie", minutes=40)
+    assert model.status(job) == m.IDLE and job["raised"] is None
+    assert job["last_done"] and job["last_done_by"] == "person.kelsie"
+    assert job in model.jobs and model.snapshot()["jobs"][0]["name"] == "Clean the windows"
+    assert events[-1] == (m.EVENT_JOB_DONE, {"job_id": job["id"], "name": "Clean the windows", "by": "person.kelsie",
+                                             "area_id": None, "kind": "adhoc", "minutes": 40})
+
+
+def test_raise_job_on_an_idle_job_makes_it_needed(model, clock):  # BR-ADHOC-02
+    job = model.add_job("Clean the windows", kind="adhoc", raised=False)
+    model.raise_job(job["id"])
+    assert model.status(job) == m.NEEDED and job["raised"] == clock.now().isoformat()
+    first = job["raised"]
+    clock.advance(2)
+    model.raise_job("Clean the windows")  # already raised: keeps the first time
+    assert job["raised"] == first and model.describe_job(job)["raised_days"] == 2
+    model.add_job("Sheets", 7)
+    with pytest.raises(m.HouseholdError, match="Only ad hoc"):
+        model.raise_job("Sheets")
+
+
+def test_add_recurring_job_without_every_days_is_refused(model):
+    with pytest.raises(m.HouseholdError, match=r"recurring job, so it needs how often it repeats \(every_days"):
+        model.add_job("Mop the floors")
+    with pytest.raises(m.HouseholdError, match="needs how often"):
+        model.add_job("Mop the floors", kind="recurring")
+    with pytest.raises(m.HouseholdError, match="recurring or ad hoc"):
+        model.add_job("Mop the floors", 7, kind="sometimes")
+    assert model.jobs == []
+
+
+def test_estimate_must_be_1_to_1440_minutes(model):  # BR-TIME-01
+    for bad in (0, 1441, -5, 12.5, "soon"):
+        with pytest.raises(m.HouseholdError, match="estimate"):
+            model.add_job(f"Job {bad}", 7, estimate_minutes=bad)
+    assert model.jobs == []
+    job = model.add_job("Clean the oven", 30, estimate_minutes=1440)
+    assert job["estimate_minutes"] == 1440
+    assert model.add_job("Bins", 7, estimate_minutes=1)["estimate_minutes"] == 1
+    with pytest.raises(m.HouseholdError, match="between 1 and 1440"):
+        model.update_job(job["id"], estimate_minutes=0)
+    model.update_job(job["id"], estimate_minutes=45)
+    assert job["estimate_minutes"] == 45
+    model.update_job(job["id"], estimate_minutes=None)  # cleared
+    assert job["estimate_minutes"] is None
+    model.update_job(job["id"], name="Clean the oven well")  # not mentioned: left alone
+    model.update_job(job["id"], estimate_minutes="20")
+    assert job["estimate_minutes"] == 20
+
+
+def test_minutes_taken_keeps_the_last_ten(model, clock):  # BR-TIME-02
+    job = model.add_job("Vacuum", 3)
+    for minutes in (0, 1441):
+        with pytest.raises(m.HouseholdError, match="How long it took"):
+            model.complete_job("Vacuum", minutes=minutes)
+    assert job["last_done"] is None and job["durations"] == []  # a refused call changes nothing
+    for i in range(12):
+        model.complete_job("Vacuum", by="person.elijah", minutes=10 + i)
+        clock.advance(1)
+    model.complete_job("Vacuum")  # no minutes: no row
+    assert len(job["durations"]) == 10 and [r["minutes"] for r in job["durations"]][:2] == [12, 13]
+    assert job["durations"][-1]["by"] == "person.elijah" and job["durations"][-1]["at"].startswith("2026-12-14")
+
+
+def test_kind_can_change_both_ways(model, clock):  # BR-ADHOC-04
+    job = model.add_job("Wash the car", 14, last_done=datetime(2026, 11, 30, 10, 0, tzinfo=AEST))
+    model.update_job(job["id"], kind="adhoc")
+    assert job["kind"] == m.ADHOC and job["every_days"] is None and model.status(job) == m.IDLE
+    with pytest.raises(m.HouseholdError, match="Make it recurring first"):
+        model.update_job(job["id"], every_days=7)
+    model.raise_job(job["id"])
+    with pytest.raises(m.HouseholdError, match="needs how often"):
+        model.update_job(job["id"], kind="recurring")
+    with pytest.raises(m.HouseholdError, match="needs how often"):
+        model.update_job(job["id"], name="Wash both cars", kind="recurring")
+    assert job["kind"] == m.ADHOC and job["raised"] and job["name"] == "Wash the car"  # refused: unchanged
+    model.update_job(job["id"], kind="recurring", every_days=7)  # due 7 days after last done
+    d = model.describe_job(job)
+    assert job["raised"] is None and d["next_due"] == "2026-12-07" and d["status"] == m.DONE
+    never = model.add_job("Polish the silver", kind="adhoc")
+    model.update_job(never["id"], kind="recurring", every_days=90)  # never done: due now
+    assert model.status(never) == m.DUE
+
+
+def test_jobs_are_grouped_by_room_then_ordered(model, clock):  # BR-UI-03
+    old = lambda days: clock.now() - timedelta(days=days)  # noqa: E731
+    # Kitchen: one of each state, added in a muddled order.
+    model.add_job("Idle kitchen", kind="adhoc", area_id="kitchen", raised=False)
+    model.add_job("Later kitchen", 30, area_id="kitchen", last_done=old(1))      # due in 29 days
+    model.add_job("Soon kitchen", 7, area_id="kitchen", last_done=old(6))        # due tomorrow
+    model.add_job("Raised second", kind="adhoc", area_id="kitchen")              # raised today
+    model.add_job("Done kitchen", 14, area_id="kitchen", last_done=old(1))       # due in 13 days
+    model.add_job("Due kitchen", 7, area_id="kitchen", last_done=old(9))         # 2 days overdue
+    clock.advance(-3)
+    model.add_job("Raised first", kind="adhoc", area_id="kitchen")               # raised 3 days ago
+    model.add_job("Due oldest", 7, area_id="kitchen", last_done=old(10))         # 6 days overdue (from now)
+    clock.advance(3)
+    model.add_job("Bathroom job", 7, area_id="bathroom")
+    model.add_job("Lounge job", kind="adhoc", area_id="lounge")
+    model.add_job("Gutters", 90)                                                  # no room
+    model.add_job("Old room job", 7, area_id="demolished")                       # room no longer exists
+    by_id = {j["id"]: j["name"] for j in model.jobs}
+    groups = model.job_groups(["bathroom", "kitchen", "lounge", "study"])  # area name order
+    assert [g["area_id"] for g in groups] == ["bathroom", "kitchen", "lounge", None]  # empty Study left out
+    assert [by_id[i] for i in groups[1]["job_ids"]] == [
+        "Due oldest", "Due kitchen",          # due, most overdue first
+        "Raised first", "Raised second",      # needed ad hoc, oldest raised first
+        "Soon kitchen",                       # soon
+        "Done kitchen", "Later kitchen",      # the rest by next due date
+        "Idle kitchen",                       # idle ad hoc last
+    ]
+    assert [by_id[i] for i in groups[-1]["job_ids"]] == ["Gutters", "Old room job"]
+    statuses = [model.status(model.find_job(i)) for i in groups[1]["job_ids"]]
+    assert statuses == ["due", "due", "needed", "needed", "soon", "done", "done", "idle"]
+
+
+def test_room_project_never_pauses_jobs_in_its_room(model):  # BR-ROOM-08
+    job = model.add_job("Wipe the benches", 1, area_id="kitchen")
+    model.add_room_task("kitchen", "Clean the oven")
+    model.set_room("kitchen")
+    model.select_task("Clean the oven")
+    model.start_project()
+    assert model.status(job) == m.DUE
+    assert [j["name"] for j in model.snapshot()["jobs"]] == ["Wipe the benches"]
+    assert model.job_groups(["kitchen"])[0]["job_ids"] == [job["id"]]
+
+
+def test_normalise_makes_0_4_jobs_recurring():  # NFR-03
+    data = m.normalise({"jobs": [{"id": "a", "name": "x", "every_days": 7, "last_done": None,
+                                  "owner": None, "last_done_by": None, "note": ""}],
+                        "project": None, "room_tasks": [], "room_history": {}, "room_log": []})
+    job = data["jobs"][0]
+    assert (job["kind"], job["estimate_minutes"], job["durations"], job["timer"], job["raised"]) == (
+        "recurring", None, [], None, None)
+    assert data["sessions"] == {} and data["session_log"] == []

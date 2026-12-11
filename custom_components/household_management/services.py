@@ -17,6 +17,8 @@ from .manager import HouseholdManager
 from .people import check_person, person_for_user
 
 EVERY = vol.All(vol.Coerce(int), vol.Range(min=1, max=3650))
+MINUTES = vol.All(vol.Coerce(int), vol.Range(min=1, max=1440))
+KIND = vol.All(cv.string, vol.Lower, vol.In(["recurring", "adhoc", "ad hoc", "ad_hoc", "ad-hoc"]))
 JOB = {vol.Required("job"): cv.string}
 OWNER = vol.Any(None, "", cv.entity_id)
 
@@ -43,7 +45,10 @@ def _add_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str
     last = d.get("last_done")
     if last is not None and last.tzinfo is None:
         last = last.replace(tzinfo=dt_util.get_default_time_zone())
-    job = m.run(lambda model: model.add_job(d["name"], d["every_days"], area, owner, last, d.get("note")))
+    job = m.run(lambda model: model.add_job(
+        d["name"], d.get("every_days"), area, owner, last, d.get("note"),
+        kind=d.get("kind") or "recurring", estimate_minutes=d.get("estimate_minutes"), raised=d.get("raised", True),
+    ))
     return {"job_id": job["id"], **_describe(m, job)}
 
 
@@ -53,6 +58,10 @@ def _update_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[
         changes["name"] = d["name"]
     if "every_days" in d:
         changes["every_days"] = d["every_days"]
+    if "kind" in d:
+        changes["kind"] = d["kind"]
+    if "estimate_minutes" in d:
+        changes["estimate_minutes"] = d["estimate_minutes"]  # empty clears it
     if "room" in d:
         changes["area_id"] = m.area_id(d["room"])
     if "owner" in d:
@@ -69,7 +78,12 @@ def _remove_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[
 
 
 def _complete_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    job = m.run(lambda model: model.complete_job(d["job"], by))
+    job = m.run(lambda model: model.complete_job(d["job"], by, d.get("minutes")))
+    return _describe(m, job)
+
+
+def _raise_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    job = m.run(lambda model: model.raise_job(d["job"]))
     return _describe(m, job)
 
 
@@ -153,7 +167,10 @@ SERVICES: dict[str, tuple[dict, Handler]] = {
     "add_job": (
         {
             vol.Required("name"): cv.string,
-            vol.Required("every_days"): EVERY,
+            vol.Optional("kind"): KIND,
+            vol.Optional("every_days"): EVERY,  # required for recurring jobs: checked by the model
+            vol.Optional("estimate_minutes"): vol.Any(None, MINUTES),
+            vol.Optional("raised"): cv.boolean,
             vol.Optional("room"): cv.string,
             vol.Optional("owner"): OWNER,
             vol.Optional("last_done"): cv.datetime,
@@ -165,7 +182,9 @@ SERVICES: dict[str, tuple[dict, Handler]] = {
         {
             **JOB,
             vol.Optional("name"): cv.string,
+            vol.Optional("kind"): KIND,
             vol.Optional("every_days"): EVERY,
+            vol.Optional("estimate_minutes"): vol.Any(None, "", MINUTES),
             vol.Optional("room"): vol.Any(None, cv.string),
             vol.Optional("owner"): OWNER,
             vol.Optional("note"): vol.Any(None, cv.string),
@@ -173,7 +192,8 @@ SERVICES: dict[str, tuple[dict, Handler]] = {
         _update_job,
     ),
     "remove_job": (JOB, _remove_job),
-    "complete_job": (JOB, _complete_job),
+    "complete_job": ({**JOB, vol.Optional("minutes"): MINUTES}, _complete_job),
+    "raise_job": (JOB, _raise_job),
     "set_room": ({vol.Optional("room"): cv.string}, _set_room),
     "add_room_task": (
         {vol.Required("name"): cv.string, vol.Optional("room"): cv.string, vol.Optional("note"): vol.Any(None, cv.string)},

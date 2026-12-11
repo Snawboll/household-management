@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "minor_version": 1,
+  "key": "household_management.01M9KA0APKBJH3XTER3E78B38R",
+  "data": {
+    "jobs": [
+      {
+        "id": "e31ef31f9535",
+        "name": "Change the sheets",
+        "every_days": 7,
+        "area_id": "main_bedroom",
+        "owner": "person.kelsie",
+        "created": "2026-12-01T19:30:00+11:00",
+        "last_done": "2026-11-23T19:30:00+11:00",
+        "last_done_by": null,
+        "note": "Spare set in the linen cupboard"
+      },
+      {
+        "id": "17e5c50b67f4",
+        "name": "Wipe out the fridge",
+        "every_days": 14,
+        "area_id": "kitchen",
+        "owner": null,
+        "created": "2026-12-01T19:30:00+11:00",
+        "last_done": "2026-12-01T19:30:00+11:00",
+        "last_done_by": "person.elijah",
+        "note": ""
+      },
+      {
+        "id": "a77d6d93c210",
+        "name": "Clean the shower screen",
+        "every_days": 14,
+        "area_id": "bathroom",
+        "owner": "person.elijah",
+        "created": "2026-12-01T19:30:00+11:00",
+        "last_done": "2026-11-28T19:30:00+11:00",
+        "last_done_by": null,
+        "note": ""
+      },
+      {
+        "id": "bcf8a2357b84",
+        "name": "Clear the gutters",
+        "every_days": 180,
+        "area_id": null,
+        "owner": null,
+        "created": "2026-12-01T19:30:00+11:00",
+        "last_done": null,
+        "last_done_by": null,
+        "note": ""
+      }
+    ],
+    "project": {
+      "id": "61a68f5ca64d",
+      "area_id": "bathroom",
+      "state": "planning",
+      "created": "2026-12-01T19:30:00+11:00",
+      "started": null,
+      "task_ids": [],
+      "ticks": {}
+    },
+    "room_tasks": [
+      {
+        "id": "0713e65b811d",
+        "area_id": "kitchen",
+        "name": "Clean the oven",
+        "created": "2026-12-01T19:30:00+11:00",
+        "last_done": null,
+        "last_done_by": null,
+        "times_done": 0,
+        "note": "Oven Pride kit under the sink"
+      },
+      {
+        "id": "cc7799fe386b",
+        "area_id": "lounge",
+        "name": "Wipe the skirting boards",
+        "created": "2026-12-01T19:30:00+11:00",
+        "last_done": "2026-12-01T19:30:00+11:00",
+        "last_done_by": "person.elijah",
+        "times_done": 1,
+        "note": ""
+      },
+      {
+        "id": "11c314f7e456",
+        "area_id": "lounge",
+        "name": "Sort the TV cupboard",
+        "created": "2026-12-01T19:30:00+11:00",
+        "last_done": null,
+        "last_done_by": null,
+        "times_done": 0,
+        "note": ""
+      },
+      {
+        "id": "d5f7d26f3bef",
+        "area_id": "lounge",
+        "name": "Dust the shelves",
+        "created": "2026-12-01T19:30:00+11:00",
+        "last_done": null,
+        "last_done_by": null,
+        "times_done": 0,
+        "note": ""
+      }
+    ],
+    "room_history": {
+      "lounge": "2026-12-01T19:30:00+11:00"
+    },
+    "room_log": [
+      {
+        "id": "2388ae1f6016",
+        "area_id": "lounge",
+        "started": "2026-12-01T19:30:00+11:00",
+        "finished": "2026-12-01T19:30:00+11:00",
+        "finished_by": "person.elijah",
+        "done": [
+          {
+            "name": "Wipe the skirting boards",
+            "by": "person.elijah"
+          }
+        ],
+        "not_done": [
+          "Sort the TV cupboard"
+        ]
+      }
+    ]
+  }
+}

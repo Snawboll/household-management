@@ -2,8 +2,11 @@
 
 Two things live here:
 
-- **Jobs** (BR-JOB): regular household jobs, each due a number of days after it
-  was last done. Doing one late restarts its clock from then, so nothing piles up.
+- **Jobs** (BR-JOB): household jobs, of two kinds. A *recurring* job is due a
+  number of days after it was last done; doing one late restarts its clock from
+  then, so nothing piles up. An *ad hoc* job (BR-ADHOC) has no interval: it's
+  raised when it needs doing and goes idle again once done. Jobs can carry an
+  estimate and keep how long they took (BR-TIME).
 - **Rooms** (BR-ROOM): each room has its own list of tidy-up tasks (sort a
   cupboard, wipe the skirting boards), like a shopping catalogue. A *room project*
   picks some of them to do this round, like a shop. Once started the project
@@ -25,12 +28,21 @@ MAX_JOBS = 200
 MAX_ROOM_TASKS = 100
 MAX_NOTE = 500  # characters in a job's or task's note (BR-NOTE-01)
 MAX_ROOM_LOG = 50  # finished room projects kept (BR-ROOM-07)
+MAX_MINUTES = 1440  # an estimate or a measured time: up to a day (BR-TIME-01/02)
+MAX_DURATIONS = 10  # measured times kept per job (BR-TIME-02)
 
-# Job status (BR-JOB-03)
+# Job kinds (BR-JOB-01, BR-ADHOC-01)
+RECURRING = "recurring"
+ADHOC = "adhoc"
+KINDS = [RECURRING, ADHOC]
+
+# Job status: recurring (BR-JOB-03) and ad hoc (BR-ADHOC-02)
 DUE = "due"
 SOON = "soon"
 DONE = "done"
-STATUSES = [DUE, SOON, DONE]
+NEEDED = "needed"
+IDLE = "idle"
+STATUSES = [DUE, SOON, DONE, NEEDED, IDLE]
 
 # Room project state (BR-ROOM-01)
 PLANNING = "planning"
@@ -81,7 +93,9 @@ def soon_days(every_days: int) -> int:
 
 
 def default_data() -> dict[str, Any]:
-    return {"jobs": [], "project": None, "room_tasks": [], "room_history": {}, "room_log": []}
+    # sessions / session_log are stored from 0.5.0 but unused until 0.6.0 (named session lists).
+    return {"jobs": [], "project": None, "room_tasks": [], "room_history": {}, "room_log": [],
+            "sessions": {}, "session_log": []}
 
 
 def normalise(data: dict[str, Any]) -> dict[str, Any]:
@@ -92,6 +106,12 @@ def normalise(data: dict[str, Any]) -> dict[str, Any]:
         job.setdefault("owner", None)
         job.setdefault("last_done_by", None)
         job.setdefault("note", "")
+        # 0.5.0 (storage minor version 2): every older job is recurring (NFR-03).
+        job.setdefault("kind", RECURRING)
+        job.setdefault("estimate_minutes", None)
+        job.setdefault("durations", [])
+        job.setdefault("timer", None)  # unused until 0.7.0
+        job.setdefault("raised", None)
     _migrate_rooms(data)
     for task in data["room_tasks"]:
         task.setdefault("note", "")
@@ -178,16 +198,53 @@ class HouseholdModel:
             raise HouseholdError(f"How often must be between 1 and {MAX_EVERY_DAYS} days")
         return days
 
+    @staticmethod
+    def _minutes(value: Any, what: str = "The estimate") -> int:
+        if isinstance(value, bool):
+            raise HouseholdError(f"{what} must be a whole number of minutes")
+        try:
+            minutes = int(value)
+        except (TypeError, ValueError) as err:
+            raise HouseholdError(f"{what} must be a whole number of minutes") from err
+        if minutes != value and not (isinstance(value, str) and value.strip() == str(minutes)):
+            raise HouseholdError(f"{what} must be a whole number of minutes")
+        if not 1 <= minutes <= MAX_MINUTES:
+            raise HouseholdError(f"{what} must be between 1 and {MAX_MINUTES} minutes")
+        return minutes
+
+    def _estimate(self, value: Any) -> int | None:
+        return None if value is None or value == "" else self._minutes(value)
+
+    @staticmethod
+    def _kind(value: Any) -> str:
+        kind = norm(value).replace(" ", "").replace("-", "").replace("_", "") or RECURRING
+        if kind not in KINDS:
+            raise HouseholdError("A job is either recurring or ad hoc")
+        return kind
+
+    @staticmethod
+    def _needs_every(name: str) -> HouseholdError:
+        return HouseholdError(
+            f"'{name}' is a recurring job, so it needs how often it repeats "
+            f"(every_days, 1 to {MAX_EVERY_DAYS}). For a job with no schedule, make it ad hoc"
+        )
+
     def add_job(
         self,
         name: str,
-        every_days: int,
+        every_days: int | None = None,
         area_id: str | None = None,
         owner: str | None = None,
         last_done: datetime | None = None,
         note: str | None = None,
+        *,
+        kind: str = RECURRING,
+        estimate_minutes: int | None = None,
+        raised: bool = True,
     ) -> dict[str, Any]:
-        """BR-JOB-01: a named job, repeating every N days, optionally in a room and owned."""
+        """BR-JOB-01: a named job, optionally in a room and owned. A recurring job repeats
+        every N days; an ad hoc one has no interval and starts raised unless told not to
+        (BR-ADHOC-01). Any job can have an estimate (BR-TIME-01)."""
         name = clean(name)
         if not name:
             raise HouseholdError("Give the job a name")
@@ -195,38 +252,64 @@ class HouseholdModel:
             raise HouseholdError(f"There's already a job called '{name}'")
         if len(self.jobs) >= MAX_JOBS:
             raise HouseholdError(f"There can be up to {MAX_JOBS} jobs")
+        kind = self._kind(kind)
+        if kind == RECURRING and every_days is None:
+            raise self._needs_every(name)
         job = {
             "id": _new_id(),
             "name": name,
-            "every_days": self._every(every_days),
+            "kind": kind,
+            # Ad hoc jobs have no interval: anything given is ignored.
+            "every_days": self._every(every_days) if kind == RECURRING else None,
             "area_id": area_id or None,
             "owner": owner or None,
             "created": self._ts(),
-            # Never done: due straight away (BR-JOB-02).
+            # Never done: a recurring job is due straight away (BR-JOB-02).
             "last_done": last_done.isoformat() if last_done else None,
             "last_done_by": None,
             "note": clean_note(note),
+            "estimate_minutes": self._estimate(estimate_minutes),
+            "durations": [],
+            "timer": None,
+            "raised": self._ts() if kind == ADHOC and raised else None,
         }
         self.jobs.append(job)
         return job
 
     def update_job(self, ref: str, **changes: Any) -> dict[str, Any]:
+        """Change a job. Everything is checked first, so a refused change changes nothing."""
         job = self.require_job(ref)
-        if "name" in changes and changes["name"] is not None:
+        new: dict[str, Any] = {}
+        if changes.get("name") is not None:
             name = clean(changes["name"])
             other = self.find_job(name)
             if not name:
                 raise HouseholdError("Give the job a name")
             if other is not None and other is not job:
                 raise HouseholdError(f"There's already a job called '{name}'")
-            job["name"] = name
-        if changes.get("every_days") is not None:
-            job["every_days"] = self._every(changes["every_days"])
+            new["name"] = name
+        kind = self._kind(changes["kind"]) if changes.get("kind") is not None else job["kind"]
+        every = changes.get("every_days")
+        if kind == RECURRING:
+            # BR-ADHOC-04: ad hoc to recurring needs how often; it's then due every_days
+            # after it was last done, or now if never done.
+            if every is None and job.get("every_days") is None:
+                raise self._needs_every(new.get("name", job["name"]))
+            new["every_days"] = self._every(every) if every is not None else job["every_days"]
+            new["raised"] = None
+        else:
+            if every is not None and job["kind"] == ADHOC:
+                raise HouseholdError(f"'{job['name']}' is ad hoc, so it has no how often. Make it recurring first")
+            new["every_days"] = None  # BR-ADHOC-04: recurring to ad hoc clears the interval
+        new["kind"] = kind
+        if "estimate_minutes" in changes:
+            new["estimate_minutes"] = self._estimate(changes["estimate_minutes"])
         for key in ("area_id", "owner"):
             if key in changes:
-                job[key] = changes[key] or None
+                new[key] = changes[key] or None
         if changes.get("note") is not None:
-            job["note"] = clean_note(changes["note"])
+            new["note"] = clean_note(changes["note"])
+        job.update(new)
         return job
 
     def remove_job(self, ref: str) -> dict[str, Any]:
@@ -234,16 +317,39 @@ class HouseholdModel:
         self.data["jobs"] = [j for j in self.jobs if j is not job]
         return job
 
-    def complete_job(self, ref: str, by: str | None = None) -> dict[str, Any]:
-        """BR-JOB-02: mark a job done now; its next due date counts from today."""
+    def complete_job(self, ref: str, by: str | None = None, minutes: int | None = None) -> dict[str, Any]:
+        """BR-JOB-02: mark a job done now. A recurring job's next due date counts from
+        today; an ad hoc job goes idle and stays listed (BR-ADHOC-03). Minutes, if given,
+        are kept as how long it took (BR-TIME-02)."""
         job = self.require_job(ref)
-        job["last_done"] = self._ts()
+        if minutes is not None:
+            minutes = self._minutes(minutes, "How long it took")
+        now = self._ts()
+        job["last_done"] = now
         job["last_done_by"] = by or None
+        if job["kind"] == ADHOC:
+            job["raised"] = None
+        if minutes is not None:
+            job["durations"].append({"at": now, "minutes": minutes, "by": by or None})
+            del job["durations"][:-MAX_DURATIONS]
         self._fire(EVENT_JOB_DONE, {"job_id": job["id"], "name": job["name"], "by": by,
-                                    "area_id": job.get("area_id")})
+                                    "area_id": job.get("area_id"), "kind": job["kind"],
+                                    "minutes": minutes})
         return job
 
-    def next_due(self, job: dict[str, Any]) -> date:
+    def raise_job(self, ref: str) -> dict[str, Any]:
+        """BR-ADHOC-02: an ad hoc job needs doing. Raising one that's already raised keeps
+        the first time, so how long it has waited stays true."""
+        job = self.require_job(ref)
+        if job["kind"] != ADHOC:
+            raise HouseholdError(f"'{job['name']}' is a recurring job. Only ad hoc jobs can be raised")
+        if not job.get("raised"):
+            job["raised"] = self._ts()
+        return job
+
+    def next_due(self, job: dict[str, Any]) -> date | None:
+        if job.get("kind") == ADHOC:
+            return None
         done = parse_ts(job.get("last_done"))
         if done is None:
             return self._today()
@@ -255,7 +361,10 @@ class HouseholdModel:
         return ts.astimezone(now.tzinfo).date() if now.tzinfo else ts.date()
 
     def status(self, job: dict[str, Any]) -> str:
-        """BR-JOB-03: due (today or overdue), soon, or done (nothing to do yet)."""
+        """BR-JOB-03: due (today or overdue), soon, or done (nothing to do yet).
+        BR-ADHOC-02: an ad hoc job is needed (raised) or idle."""
+        if job.get("kind") == ADHOC:
+            return NEEDED if job.get("raised") else IDLE
         days = (self.next_due(job) - self._today()).days
         if days <= 0:
             return DUE
@@ -267,10 +376,39 @@ class HouseholdModel:
         nxt = self.next_due(job)
         return {
             **job,
-            "next_due": nxt.isoformat(),
-            "days_until_due": (nxt - self._today()).days,
+            "next_due": nxt.isoformat() if nxt else None,
+            "days_until_due": (nxt - self._today()).days if nxt else None,
             "status": self.status(job),
+            "raised_days": self._days_since(job.get("raised")),
         }
+
+    def job_rank(self, job: dict[str, Any]) -> tuple:
+        """BR-UI-03: the order within a room: due, then needed ad hoc (oldest raised
+        first), then soon, then the rest by next due date, then idle ad hoc."""
+        status = self.status(job)
+        name = norm(job["name"])
+        if status == NEEDED:
+            return (1, job.get("raised") or "", name)
+        if status == IDLE:
+            return (4, "", name)
+        due = self.next_due(job).isoformat()
+        return ({DUE: 0, SOON: 2}.get(status, 3), due, name)
+
+    def job_groups(self, area_ids: list[str]) -> list[dict[str, Any]]:
+        """BR-UI-03: jobs grouped by room, rooms in the given order (area name order),
+        then "No room" last (with any job whose room no longer exists). Empty rooms are
+        left out. Each group lists job ids in the order above."""
+        known = set(area_ids)
+        groups: dict[str | None, list[dict[str, Any]]] = {}
+        for job in self.jobs:
+            area = job.get("area_id") if job.get("area_id") in known else None
+            groups.setdefault(area, []).append(job)
+        out = []
+        for area in [*area_ids, None]:
+            jobs = groups.get(area)
+            if jobs:
+                out.append({"area_id": area, "job_ids": [j["id"] for j in sorted(jobs, key=self.job_rank)]})
+        return out
 
     # ========================================================= room tasks
     # Each room (area) has its own list of tidy-up tasks, kept for good (BR-ROOM-01).
@@ -522,7 +660,7 @@ class HouseholdModel:
     # ============================================================= snapshot
 
     def snapshot(self) -> dict[str, Any]:
-        jobs = sorted((self.describe_job(j) for j in self.jobs), key=lambda j: (j["next_due"], norm(j["name"])))
+        jobs = [self.describe_job(j) for j in sorted(self.jobs, key=self.job_rank)]
         return {
             "jobs": jobs,
             "project": self.describe_project(),

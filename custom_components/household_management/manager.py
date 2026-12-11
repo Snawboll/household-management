@@ -22,6 +22,23 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 
 
+class HouseholdStore(Store[dict[str, Any]]):
+    """Storage that brings older data up to date when it's loaded (NFR-03).
+
+    Minor version 1 (0.1.0 to 0.4.0) becomes 2 (0.5.0) by filling the new fields:
+    every existing job is recurring, with no estimate, durations, timer or raised.
+    """
+
+    async def _async_migrate_func(
+        self, old_major_version: int, old_minor_version: int, old_data: dict[str, Any]
+    ) -> dict[str, Any]:
+        if old_major_version > STORAGE_VERSION:
+            raise NotImplementedError
+        data = default_data()
+        data.update(old_data or {})
+        return normalise(data)
+
+
 class HouseholdManager:
     """Owns the household's model, saves every change and keeps devices in step."""
 
@@ -29,7 +46,7 @@ class HouseholdManager:
         self.hass = hass
         self.entry_id = entry.entry_id
         self.name = entry.title
-        self._store: Store[dict[str, Any]] = Store(
+        self._store: Store[dict[str, Any]] = HouseholdStore(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}", minor_version=STORAGE_MINOR_VERSION
         )
         self.model = HouseholdModel(

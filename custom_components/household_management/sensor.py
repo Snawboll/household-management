@@ -1,4 +1,5 @@
-"""Sensors: each job's status (due / soon / done), and the room project."""
+"""Sensors: each job's status (due / soon / done, or needed / idle for ad hoc jobs),
+and the room project."""
 
 from __future__ import annotations
 
@@ -22,7 +23,8 @@ async def async_setup_entry(
 
 
 class JobSensor(JobEntity, SensorEntity):
-    """BR-JOB-03: due / soon / done, with when it's next due and who did it last."""
+    """BR-JOB-03 / BR-ADHOC-02: due / soon / done for a recurring job, needed / idle for
+    an ad hoc one, with when it's next due (recurring only) and who did it last."""
 
     _attr_name = None  # the device's name: the job
     _attr_device_class = SensorDeviceClass.ENUM
@@ -44,9 +46,12 @@ class JobSensor(JobEntity, SensorEntity):
             return {}
         d = self.model.describe_job(job)
         return {
+            "kind": job["kind"],
             "next_due": d["next_due"],
             "days_until_due": d["days_until_due"],
             "every_days": job["every_days"],
+            "estimate_minutes": job.get("estimate_minutes"),
+            "raised": job.get("raised"),
             "last_done": job.get("last_done"),
             "last_done_by": job.get("last_done_by"),
             "owner": job.get("owner"),

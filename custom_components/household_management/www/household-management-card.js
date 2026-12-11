@@ -1,7 +1,9 @@
 /*
- * Household Management card: regular jobs (due, coming up), and rooms (the room
- * project, every room's task list, and past rooms). `show: regular` or
- * `show: rooms` shows one half; the default shows both.
+ * Household Management card: jobs (grouped by room, or the older Due now /
+ * Coming up / Later view), and rooms (the room project, every room's task list,
+ * and past rooms). `show: regular` or `show: rooms` shows one half; the default
+ * shows both. Jobs are recurring (due every N days) or ad hoc (raised when
+ * needed, idle once done).
  *
  * Plain web component, no build step and no external imports. It subscribes to
  * `household_management/subscribe` for a live snapshot and changes things only
@@ -11,9 +13,10 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.4.0";
+const VERSION = "0.5.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
+const VIEW_KEY = "household-management-card:view"; // "rooms" (default) or "due", per browser
 
 const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -29,6 +32,10 @@ const daysSince = (iso) => (iso ? Math.max(0, Math.floor((Date.now() - new Date(
 const lastDone = (t) => (t.last_done ? `Last done ${ago(t.days_since_done ?? daysSince(t.last_done))}` : "Never done");
 // A note shown under a name: first line only, the full note is in the edit sheet.
 const noteLine = (n) => (n ? `<div class="note">📝 ${esc(String(n).split("\n")[0])}</div>` : "");
+// BR-ADHOC-02: how long ago an ad hoc job was raised, always in days.
+const raisedText = (d) => (d === null || d === undefined ? "Needed" : d <= 0 ? "Raised today" : d === 1 ? "Raised yesterday" : `Raised ${d} days ago`);
+// BR-TIME-01: an estimate, e.g. ~20 min, ~1 h 30 min.
+const estText = (m) => (!m ? "" : m < 60 ? `~${m} min` : `~${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`);
 const everyText = (n) => (n === 1 ? "Daily" : n === 7 ? "Weekly" : n === 14 ? "Fortnightly" : n % 7 === 0 ? `Every ${n / 7} weeks` : `Every ${n} days`);
 
 const STYLE = `
@@ -63,6 +70,16 @@ const STYLE = `
   .dot.due { background: var(--error-color, #db4437); }
   .dot.soon { background: var(--warning-color, #f59e0b); }
   .dot.done { background: var(--success-color, #43a047); }
+  .dot.needed { background: var(--primary-color); }
+  .dot.idle { background: var(--divider-color); border: 1px solid var(--secondary-text-color); }
+  .raise { min-height: 44px; padding: 0 12px; border-radius: 22px; border: 2px solid var(--primary-color); color: var(--primary-color); font-weight: 500; font-size: .9em; flex: none; }
+  .raise:hover { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .seg { display: flex; gap: 4px; padding: 4px; margin: 8px 8px 0; border-radius: 12px; background: var(--secondary-background-color); }
+  .seg button { flex: 1; min-height: 40px; border-radius: 9px; font-weight: 500; color: var(--secondary-text-color); }
+  .seg button.on { background: var(--card-background-color, #fff); color: var(--primary-text-color); box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+  .dlg .seg { margin: 0; }
+  .dlg label.check { display: flex; align-items: center; gap: 10px; color: var(--primary-text-color); font-size: 1em; min-height: 44px; }
+  .check input { width: 22px; height: 22px; min-height: 0; flex: none; margin: 0; }
   .who { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--primary-color); color: var(--text-primary-color, #fff); font-size: .7em; font-weight: 600; margin-left: 4px; vertical-align: middle; }
   .empty { padding: 10px 8px; color: var(--secondary-text-color); font-size: .92em; }
   .room { margin: 8px 8px 0; padding: 12px; border-radius: 14px; background: var(--secondary-background-color); }
@@ -104,6 +121,7 @@ const STYLE = `
   .chev { font-size: 1.4em; color: var(--secondary-text-color); padding: 0 6px; }
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #323232; color: #fff; padding: 12px 16px; border-radius: 8px; z-index: 20; max-width: 90vw; }
   .toast[hidden] { display: none; }
+  [hidden] { display: none !important; }
 `;
 
 class HouseholdManagementCard extends HTMLElement {
@@ -112,6 +130,11 @@ class HouseholdManagementCard extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._data = null;
     this._showAll = false;
+    try {
+      this._view = localStorage.getItem(VIEW_KEY) === "due" ? "due" : "rooms";
+    } catch (_e) {
+      this._view = "rooms";
+    }
   }
 
   static getStubConfig() {
@@ -232,22 +255,17 @@ class HouseholdManagementCard extends HTMLElement {
     const rooms = show !== "regular";
     this.shadowRoot.getElementById("title").textContent = this._config?.title || (rooms && !regular ? "Rooms" : "Jobs");
     this.shadowRoot.getElementById("new-job").hidden = !regular;
-    const due = d.jobs.filter((j) => j.days_until_due <= 0);
-    const soon = d.jobs.filter((j) => j.days_until_due > 0 && j.days_until_due <= SOON_DAYS);
-    const later = d.jobs.filter((j) => j.days_until_due > SOON_DAYS);
     let html = "";
     if (!regular) {
       // rooms only
     } else if (!d.jobs.length) {
       html += `<div class="empty">No jobs yet. Tap <b>＋ Job</b> to add the first one.</div>`;
     } else {
-      html += `<div class="ghead">Due now<span class="count">${due.length}</span></div>`;
-      html += due.length ? due.map((j) => this._jobRow(j)).join("") : `<div class="empty">Nothing due. Nice.</div>`;
-      if (soon.length) html += `<div class="ghead">Coming up<span class="count">${soon.length}</span></div>${soon.map((j) => this._jobRow(j)).join("")}`;
-      if (later.length) {
-        html += `<div class="ghead click" data-action="toggle-all">${this._showAll ? "▾" : "▸"} Later<span class="count">${later.length}</span></div>`;
-        if (this._showAll) html += later.map((j) => this._jobRow(j)).join("");
-      }
+      const on = (v) => (this._view === v ? "on" : "");
+      html += `<div class="seg" role="group" aria-label="Group jobs">
+          <button class="${on("rooms")}" data-action="view" data-view="rooms" aria-pressed="${this._view === "rooms"}">By room</button>
+          <button class="${on("due")}" data-action="view" data-view="due" aria-pressed="${this._view === "due"}">By due date</button></div>`;
+      html += this._view === "due" ? this._dueView() : this._roomView();
     }
     if (rooms) {
       if (regular) html += `<div class="ghead">Room project</div>`;
@@ -263,16 +281,57 @@ class HouseholdManagementCard extends HTMLElement {
     if (fresh && focused) fresh.focus();
   }
 
-  _jobRow(j) {
-    const late = j.days_until_due < 0;
-    const when = j.days_until_due <= SOON_DAYS ? dueText(j.days_until_due) : `Next ${fmtDay(j.next_due)}`;
-    const bits = [when, j.room, everyText(j.every_days)].filter(Boolean).map(esc).join(" · ");
+  _roomView() {
+    // BR-UI-03: by room (area name order), "No room" last. The order inside each room
+    // comes from the integration: due, needed, soon, the rest, then idle ad hoc jobs.
+    const d = this._data;
+    const byId = new Map(d.jobs.map((j) => [j.id, j]));
+    const groups = d.job_groups || [{ area_id: null, room: null, job_ids: d.jobs.map((j) => j.id) }];
+    return groups.map((g) => {
+      const jobs = g.job_ids.map((id) => byId.get(id)).filter(Boolean);
+      const todo = jobs.filter((j) => j.status === "due" || j.status === "needed").length;
+      return `<div class="ghead">${esc(g.room || "No room")}<span class="count">${todo ? `${todo} to do · ` : ""}${jobs.length}</span></div>`
+        + jobs.map((j) => this._jobRow(j, false)).join("");
+    }).join("");
+  }
+
+  _dueView() {
+    // The 0.4.0 view. Raised ad hoc jobs count as due now; idle ones sit under Later.
+    const jobs = this._data.jobs; // already in order: due, needed, soon, the rest, idle
+    const adhoc = (j) => j.kind === "adhoc";
+    const due = jobs.filter((j) => (adhoc(j) ? j.status === "needed" : j.days_until_due <= 0));
+    const soon = jobs.filter((j) => !adhoc(j) && j.days_until_due > 0 && j.days_until_due <= SOON_DAYS);
+    const later = jobs.filter((j) => (adhoc(j) ? j.status !== "needed" : j.days_until_due > SOON_DAYS));
+    let html = `<div class="ghead">Due now<span class="count">${due.length}</span></div>`;
+    html += due.length ? due.map((j) => this._jobRow(j)).join("") : `<div class="empty">Nothing due. Nice.</div>`;
+    if (soon.length) html += `<div class="ghead">Coming up<span class="count">${soon.length}</span></div>${soon.map((j) => this._jobRow(j)).join("")}`;
+    if (later.length) {
+      html += `<div class="ghead click" data-action="toggle-all">${this._showAll ? "▾" : "▸"} Later<span class="count">${later.length}</span></div>`;
+      if (this._showAll) html += later.map((j) => this._jobRow(j)).join("");
+    }
+    return html;
+  }
+
+  _jobRow(j, showRoom = true) {
+    const adhoc = j.kind === "adhoc";
+    const idle = adhoc && j.status !== "needed";
+    let when;
+    let late = false;
+    if (adhoc) {
+      when = idle ? (j.last_done ? `Not needed · done ${ago(daysSince(j.last_done))}` : "Not needed") : raisedText(j.raised_days);
+    } else {
+      late = j.days_until_due < 0;
+      when = j.days_until_due <= SOON_DAYS ? dueText(j.days_until_due) : `Next ${fmtDay(j.next_due)}`;
+    }
+    const bits = [when, showRoom && j.room, adhoc ? "Ad hoc" : everyText(j.every_days), estText(j.estimate_minutes)]
+      .filter(Boolean).map(esc).join(" · ");
     return `<div class="row">
       <span class="dot ${esc(j.status)}"></span>
       <div class="main" data-action="edit-job" data-id="${esc(j.id)}">
         <div class="name">${esc(j.name)}${this._initials(j.owner)}</div>
         <div class="sub ${late ? "late" : ""}">${bits}</div>${noteLine(j.note)}
       </div>
+      ${idle ? `<button class="raise" data-action="raise" data-id="${esc(j.id)}" aria-label="Raise ${esc(j.name)}: it needs doing">Raise</button>` : ""}
       <button class="tick" data-action="done" data-id="${esc(j.id)}" title="Done" aria-label="Mark ${esc(j.name)} done">✓</button>
     </div>`;
   }
@@ -456,10 +515,23 @@ class HouseholdManagementCard extends HTMLElement {
       case "toggle-all":
         this._showAll = !this._showAll;
         return this._render();
+      case "view":
+        this._view = el.dataset.view === "due" ? "due" : "rooms";
+        try {
+          localStorage.setItem(VIEW_KEY, this._view);
+        } catch (_e) {
+          // private mode or storage blocked: the choice just isn't remembered
+        }
+        return this._render();
       case "done": {
         const job = this._data.jobs.find((j) => j.id === id);
         const r = await this._call("complete_job", { job: id });
-        if (r) this._toast(`✓ ${job?.name || "Done"} · next ${fmtDay(r.next_due)}`);
+        if (r) this._toast(r.next_due ? `✓ ${job?.name || "Done"} · next ${fmtDay(r.next_due)}` : `✓ ${job?.name || "Done"}`);
+        return;
+      }
+      case "raise": {
+        const job = this._data.jobs.find((j) => j.id === id);
+        if (await this._call("raise_job", { job: id })) this._toast(`${job?.name || "Job"} raised: it needs doing`);
         return;
       }
       case "new-job":
@@ -566,18 +638,33 @@ class HouseholdManagementCard extends HTMLElement {
     const people = d.people.map((p) => `<option value="${esc(p.entity_id)}" ${job?.owner === p.entity_id ? "selected" : ""}>${esc(p.name)}</option>`).join("");
     const presets = [[1, "Daily"], [7, "Weekly"], [14, "Fortnightly"], [30, "Monthly"], [90, "Quarterly"], [365, "Yearly"]];
     const every = job?.every_days ?? 7;
+    const kind = job?.kind || "recurring";
+    const help = {
+      recurring: "It's due straight away, then again that many days after each time it's done.",
+      adhoc: "No schedule: raise it when it needs doing, and it goes quiet again once it's done.",
+    };
+    const status = !job ? "" : job.kind === "adhoc"
+      ? (job.status === "needed" ? raisedText(job.raised_days) : "Not needed right now")
+      : dueText(job.days_until_due);
     this.shadowRoot.getElementById("dlg").innerHTML = `
       <h2>${job ? "Edit job" : "New job"}</h2>
-      ${job ? `<div class="sub">${esc(dueText(job.days_until_due))}${job.last_done ? ` · last done ${esc(fmtDay(job.last_done.slice(0, 10)))}${job.last_done_by && this._person(job.last_done_by) ? ` by ${esc(this._person(job.last_done_by).name)}` : ""}` : " · never done"}</div>` : `<div class="sub">It's due straight away, then again that many days after each time it's done.</div>`}
+      ${job ? `<div class="sub">${esc(status)}${job.last_done ? ` · last done ${esc(fmtDay(job.last_done.slice(0, 10)))}${job.last_done_by && this._person(job.last_done_by) ? ` by ${esc(this._person(job.last_done_by).name)}` : ""}` : " · never done"}</div>` : `<div class="sub" id="f-help">${help[kind]}</div>`}
       <label for="f-name">Job</label>
       <input id="f-name" value="${esc(job?.name || "")}" placeholder="e.g. Change the sheets" data-enter="save-job" data-id="${esc(job?.id || "")}">
-      <div class="pair">
+      <label>Kind</label>
+      <div class="seg" id="f-kind" role="group" aria-label="Kind">
+        <button type="button" data-kind="recurring" class="${kind === "recurring" ? "on" : ""}" aria-pressed="${kind === "recurring"}">Recurring</button>
+        <button type="button" data-kind="adhoc" class="${kind === "adhoc" ? "on" : ""}" aria-pressed="${kind === "adhoc"}">Ad hoc</button></div>
+      <div class="pair" id="f-often"${kind === "adhoc" ? " hidden" : ""}>
         <div><label for="f-every">How often</label>
           <select id="f-every">${presets.map(([n, l]) => `<option value="${n}" ${n === every ? "selected" : ""}>${l}</option>`).join("")}
             ${presets.some(([n]) => n === every) ? "" : `<option value="${every}" selected>${esc(everyText(every))}</option>`}
             <option value="custom">Other…</option></select></div>
         <div><label for="f-days">Days</label><input id="f-days" type="number" min="1" max="3650" value="${every}" inputmode="numeric"></div>
       </div>
+      ${job ? "" : `<label class="check" id="f-raised-wrap"${kind === "adhoc" ? "" : " hidden"}><input type="checkbox" id="f-raised" checked> Needs doing now</label>`}
+      <label for="f-est">Estimate (minutes)</label>
+      <input id="f-est" type="number" min="1" max="1440" inputmode="numeric" placeholder="Optional, e.g. 20" value="${esc(job?.estimate_minutes ?? "")}">
       <label for="f-room">Room</label>
       <select id="f-room"><option value="">No particular room</option>${areas}</select>
       <label for="f-owner">Usually done by</label>
@@ -594,6 +681,21 @@ class HouseholdManagementCard extends HTMLElement {
       if (sel.value === "custom") days.focus();
       else days.value = sel.value;
     });
+    const kindBox = this.shadowRoot.getElementById("f-kind");
+    kindBox.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-kind]");
+      if (!b) return;
+      for (const x of kindBox.querySelectorAll("[data-kind]")) {
+        x.classList.toggle("on", x === b);
+        x.setAttribute("aria-pressed", String(x === b));
+      }
+      const adhoc = b.dataset.kind === "adhoc";
+      this.shadowRoot.getElementById("f-often").hidden = adhoc;
+      const raised = this.shadowRoot.getElementById("f-raised-wrap");
+      if (raised) raised.hidden = !adhoc;
+      const helpEl = this.shadowRoot.getElementById("f-help");
+      if (helpEl) helpEl.textContent = help[b.dataset.kind];
+    });
     this.shadowRoot.getElementById("sheet").hidden = false;
     if (!job) this.shadowRoot.getElementById("f-name").focus();
   }
@@ -601,15 +703,23 @@ class HouseholdManagementCard extends HTMLElement {
   async _saveJob(id) {
     const $ = (x) => this.shadowRoot.getElementById(x);
     const name = $("f-name").value.trim();
+    const kind = this.shadowRoot.querySelector("#f-kind .on")?.dataset.kind || "recurring";
     const every = parseInt($("f-days").value, 10);
+    const estRaw = $("f-est").value.trim();
+    const est = estRaw ? Number(estRaw) : null;
     if (!name) return this._toast("Give the job a name");
-    if (!(every >= 1)) return this._toast("How often must be at least 1 day");
+    if (kind === "recurring" && !(every >= 1)) return this._toast("How often must be at least 1 day");
+    if (est !== null && !(Number.isInteger(est) && est >= 1 && est <= 1440)) return this._toast("The estimate must be 1 to 1440 minutes");
     const room = $("f-room").value;
     const owner = $("f-owner").value;
     const note = $("f-note").value;
+    const often = kind === "recurring" ? { every_days: every } : {};
     const r = id
-      ? await this._call("update_job", { job: id, name, every_days: every, room: room || null, owner: owner || null, note })
-      : await this._call("add_job", { name, every_days: every, ...(room ? { room } : {}), ...(owner ? { owner } : {}), ...(note.trim() ? { note } : {}) });
+      ? await this._call("update_job", { job: id, name, kind, ...often, estimate_minutes: est, room: room || null, owner: owner || null, note })
+      : await this._call("add_job", {
+          name, kind, ...often, ...(kind === "adhoc" ? { raised: $("f-raised").checked } : {}),
+          ...(est !== null ? { estimate_minutes: est } : {}), ...(room ? { room } : {}), ...(owner ? { owner } : {}), ...(note.trim() ? { note } : {}),
+        });
     if (r) {
       this._closeSheet();
       this._toast(id ? "Saved" : `Added ${name}`);
@@ -628,7 +738,7 @@ if (!customElements.get("household-management-card")) {
   window.customCards.push({
     type: "household-management-card",
     name: "Household Management",
-    description: "Household jobs due and coming up, and the room-by-room project.",
+    description: "Household jobs by room (recurring and ad hoc), and the room-by-room project.",
   });
   console.info(`%c HOUSEHOLD-MANAGEMENT-CARD %c ${VERSION} `, "background:#0a7;color:#fff", "background:#333;color:#fff");
 }

@@ -6,7 +6,9 @@
         "state": {
           "due": "mdi:alert-circle-outline",
           "soon": "mdi:clock-outline",
-          "done": "mdi:check-circle-outline"
+          "done": "mdi:check-circle-outline",
+          "needed": "mdi:hand-back-right-outline",
+          "idle": "mdi:sleep"
         }
       },
       "room_project": {
@@ -45,6 +47,9 @@
     },
     "complete_job": {
       "service": "mdi:check"
+    },
+    "raise_job": {
+      "service": "mdi:hand-back-right-outline"
     },
     "set_room": {
       "service": "mdi:floor-plan"

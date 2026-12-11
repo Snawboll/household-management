@@ -45,16 +45,27 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   };
   const row = (name) => card.locator(".row", { hasText: name });
 
-  await expect(/Due now/, "loaded");
-  await expect(/1 day overdue/, "sheets overdue");
-  await expect(/Coming up/, "coming up");
+  // Jobs are grouped by room by default, in area name order, "No room" last (BR-UI-03).
+  await expect(/By room/, "loaded");
+  await expect(/No room/, "no-room group");
+  const heads = await card.evaluate((el) => [...el.shadowRoot.querySelectorAll("#body .ghead")].map((h) => h.firstChild.textContent.trim()));
+  if (heads.slice(0, 4).join("|") !== "Bathroom|Kitchen|Main bedroom|No room") throw new Error("room groups out of order: " + heads.join("|"));
   const injected = await card.evaluate((el) => !!el.shadowRoot.querySelector("#body b"));
   if (injected) throw new Error("HTML injection: a job name rendered as markup");
-  await shot("1-jobs");
+  await shot("1-jobs-by-room");
+
+  // The 0.4.0 view is one tap away.
+  await click("[data-action=view][data-view=due]");
+  await expect(/Due now/, "due view");
+  await expect(/1 day overdue/, "sheets overdue");
+  await expect(/Coming up/, "coming up");
+  await shot("1b-jobs-by-due-date");
 
   // Tick a due job off.
   await row("Change the sheets").locator("[data-action=done]").click();
   await expect(/Change the sheets · next/, "done toast");
+  await click("[data-action=view][data-view=rooms]");
+  await expect(/Main bedroom/, "back to rooms");
 
   // Add a job in a room, every fortnight.
   await click("[data-action=new-job]");
@@ -63,10 +74,34 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await card.locator("#f-every").selectOption("14");
   await card.locator("#f-room").selectOption({ label: "Lounge" });
   await card.locator("#f-note").fill("Lift the cushions out first");
+  await card.locator("#f-est").fill("15");
   await shot("2-new-job");
   await click("#dlg [data-action=save-job]");
   await expect(/Added Vacuum the couch/, "job added");
   await expect(/📝 Lift the cushions out first/, "job note shown");
+  await expect(/Fortnightly · ~15 min/, "estimate shown");
+
+  // An ad hoc job: no schedule, raised when it's added (BR-ADHOC-01).
+  await click("[data-action=new-job]");
+  await card.locator("#f-name").fill("Clean the windows");
+  await click("#f-kind [data-kind=adhoc]");
+  if (await card.locator("#f-often").isVisible()) throw new Error("how often still shown for an ad hoc job");
+  if (!(await card.locator("#f-raised").isChecked())) throw new Error("a new ad hoc job should start raised");
+  await card.locator("#f-est").fill("45");
+  await card.locator("#f-room").selectOption({ label: "Lounge" });
+  await shot("2c-new-adhoc-job");
+  await click("#dlg [data-action=save-job]");
+  await expect(/Added Clean the windows/, "ad hoc job added");
+  await expect(/Raised today · Ad hoc · ~45 min/, "raised, with estimate");
+  await shot("2d-adhoc-raised");
+  await row("Clean the windows").locator("[data-action=done]").click();
+  await expect(/Not needed · done today/, "idle after done, still listed");
+  if (!(await row("Clean the windows").locator("[data-action=raise]").count())) throw new Error("no raise control on an idle ad hoc job");
+  await shot("2e-adhoc-idle");
+  await row("Clean the windows").locator("[data-action=raise]").click();
+  await expect(/Clean the windows raised/, "raise toast");
+  await expect(/Raised today · Ad hoc/, "raised again");
+  if (await row("Clean the windows").locator("[data-action=raise]").count()) throw new Error("raise control still shown on a raised job");
 
   // Rooms: plan the Lounge by picking from its list.
   await expect(/Plan the Bathroom/, "suggests a room");
