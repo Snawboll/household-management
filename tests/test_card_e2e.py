@@ -87,3 +87,10 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
     lounge = {t["name"]: t for t in model.room_tasks if model.find_room_task(t["id"])}
     assert lounge["Wipe the skirting boards"]["last_done"] and lounge["Wash the couch cushion covers"]["last_done"] is None
     assert {"Dust the shelves", "Clean the windows", "Clean the oven"} <= set(lounge)
+    # Sessions and once-off jobs, from the card.
+    log = model.data["session_log"][-1]
+    assert log["name"] == "Saturday morning" and [d["name"] for d in log["done"]] == ["Vacuum the couch"]
+    assert log["not_done"] == ["Clean the windows"] and log["available_minutes"] == 60
+    assert len(model.sessions) == 1 and next(iter(model.sessions.values()))["available_minutes"] is None
+    gate = hass.states.get("sensor.fix_the_gate")
+    assert gate.state == "done" and gate.attributes["kind"] == "once" and gate.attributes["owner"] == "person.kelsie"

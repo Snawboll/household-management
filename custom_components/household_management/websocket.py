@@ -1,4 +1,4 @@
-"""Websocket API for the card: a live snapshot of jobs and the room project."""
+"""Websocket API for the card: a live snapshot of jobs, sessions and the room project."""
 
 from __future__ import annotations
 
@@ -31,6 +31,13 @@ def snapshot(manager) -> dict[str, Any]:
     ids = [a["area_id"] for a in manager.areas()]
     # BR-JOB-05: jobs by room, in area name order, "No room" last.
     snap["job_groups"] = [{**g, "room": names.get(g["area_id"])} for g in manager.model.job_groups(ids)]
+    # BR-SES-02: the session picker's order.
+    snap["pick_groups"] = [
+        {**g, "room": names.get(g["area_id"])} for g in manager.model.job_groups(ids, picking=True)
+    ]
+    for session in snap["sessions"]:
+        for job in session["jobs"]:
+            job["room"] = names.get(job.get("area_id"))
     nxt = manager.model.next_room(ids)
     return {
         "name": manager.name,

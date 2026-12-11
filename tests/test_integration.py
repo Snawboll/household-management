@@ -297,3 +297,108 @@ async def test_deleting_an_area_moves_its_jobs_to_no_room(hass, entry, rooms):  
     await hass.async_block_till_done()
     job = entry.runtime_data.model.find_job("Wipe the benches")
     assert job["area_id"] is None and hass.states.get("sensor.wipe_the_benches").attributes["room"] is None
+
+
+# ================================================================ 0.6.0: sessions and once-off jobs
+
+
+async def test_session_entities_actions_and_end(hass, sydney, entry, rooms, people):  # BR-SES-01..08
+    await call(hass, "add_job", name="Vacuum", every_days=7, room="Lounge", estimate_minutes=30)
+    await call(hass, "add_job", name="Dust", every_days=14, room="Lounge")
+    r = await call(hass, "start_session", response=True, jobs=["Vacuum", "Dust"], available_minutes=60,
+                   context=Context(user_id=people.id))
+    await hass.async_block_till_done()
+    assert r["name"] == "Session Thu 3 Dec" and r["started_by"] == "person.elijah" and r["total"] == 2
+    state = hass.states.get("sensor.household_session_thu_3_dec")
+    assert state.state == "active" and state.attributes["planned_minutes"] == 30
+    assert state.attributes["unknown_count"] == 1 and state.attributes["remaining_minutes"] == 30
+    assert hass.states.get("sensor.household_sessions").state == "1"
+    assert hass.states.get("sensor.vacuum").attributes["session"] == "Session Thu 3 Dec"
+
+    # The session's to-do list: ticking marks the job done.
+    todo = "todo.household_session_thu_3_dec"
+    assert hass.states.get(todo).state == "2"
+    await hass.services.async_call("todo", "update_item", {"entity_id": todo, "item": "Vacuum", "status": "completed"},
+                                   blocking=True, context=Context(user_id=people.id))
+    assert hass.states.get("sensor.vacuum").state == "done"
+    assert hass.states.get("sensor.vacuum").attributes["last_done_by"] == "person.elijah"
+    await hass.services.async_call("todo", "update_item", {"entity_id": todo, "item": "Vacuum", "status": "needs_action"},
+                                   blocking=True)
+    assert hass.states.get("sensor.vacuum").state == "due"  # unticked: back as it was
+    with pytest.raises(ServiceValidationError, match="no job called 'Nope'"):
+        await hass.services.async_call("todo", "add_item", {"entity_id": todo, "item": "Nope"}, blocking=True)
+    await hass.services.async_call("todo", "remove_item", {"entity_id": todo, "item": "Dust"}, blocking=True)
+    assert hass.states.get(todo).state == "1"
+    await hass.services.async_call("todo", "add_item", {"entity_id": todo, "item": "dust"}, blocking=True)
+    assert hass.states.get(todo).state == "2"
+
+    # A second session: now actions must say which.
+    await call(hass, "start_session", name="Before guests")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.household_sessions").state == "2"
+    with pytest.raises(ServiceValidationError, match="say which session"):
+        await call(hass, "end_session")
+    with pytest.raises(ServiceValidationError, match="already in session"):
+        await call(hass, "add_to_session", job="Vacuum", session="Before guests")
+    await call(hass, "rename_session", session="before guests", name="Guests", available_minutes=45)
+    await hass.async_block_till_done()
+    guests = hass.states.get("sensor.household_session_before_guests")  # the entity id stays
+    assert guests.attributes["available_minutes"] == 45 and guests.name == "Household Guests"
+
+    await call(hass, "set_session_job", job="Vacuum", minutes=25)
+    ended = async_capture_events(hass, f"{DOMAIN}_session_ended")
+    r = await call(hass, "end_session", response=True, session="Session Thu 3 Dec")
+    await hass.async_block_till_done()
+    assert r["done"] == [{"name": "Vacuum", "minutes": 25, "by": None}] and r["not_done"] == ["Dust"]
+    assert ended[-1].data["not_done"] == ["Dust"] and ended[-1].data["entry_id"] == entry.entry_id
+    # Its entities are gone, registry and all, so the name can be used again.
+    assert hass.states.get("sensor.household_session_thu_3_dec") is None
+    assert er.async_get(hass).async_get("todo.household_session_thu_3_dec") is None
+    assert hass.states.get("sensor.dust").state == "due"
+    await call(hass, "start_session", name="Session Thu 3 Dec")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.household_session_thu_3_dec").state == "active"
+
+
+async def test_sessions_survive_a_restart_and_end_after_a_day(hass, sydney, entry, freezer):  # BR-SES-09
+    await call(hass, "start_session", name="Weekend")
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.household_session_weekend").state == "active"
+    freezer.move_to("2026-12-04 00:00:06+11:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.household_session_weekend").state == "active"  # not a day yet
+    freezer.move_to("2026-12-05 00:00:06+11:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.household_session_weekend") is None
+    assert hass.states.get("sensor.household_sessions").state == "0"
+
+
+async def test_once_off_job_goes_a_week_after_done(hass, sydney, entry, freezer):  # BR-ONCE-01..03
+    r = await call(hass, "add_job", response=True, name="Fix the gate", kind="once off")
+    await hass.async_block_till_done()
+    assert r["kind"] == "once" and hass.states.get("sensor.fix_the_gate").state == "needed"
+    await call(hass, "complete_job", job="Fix the gate")
+    assert hass.states.get("sensor.fix_the_gate").state == "done"
+    freezer.move_to("2026-12-09 00:00:06+11:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.fix_the_gate").state == "done"
+    freezer.move_to("2026-12-10 00:00:06+11:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.fix_the_gate") is None
+
+
+async def test_snapshot_has_sessions_and_pick_groups(hass, entry, rooms, people, hass_ws_client):  # BR-SES-02
+    await call(hass, "add_job", name="Vacuum", every_days=7, room="Lounge")
+    await call(hass, "start_session", name="Sat", jobs=["Vacuum"])
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": f"{DOMAIN}/subscribe"})
+    assert (await ws.receive_json())["success"]
+    snap = (await ws.receive_json())["event"]
+    assert snap["sessions"][0]["name"] == "Sat" and snap["sessions"][0]["jobs"][0]["room"] == "Lounge"
+    assert snap["pick_groups"][0]["room"] == "Lounge" and snap["jobs"][0]["session"] == "Sat"

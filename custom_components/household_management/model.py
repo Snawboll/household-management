@@ -2,11 +2,15 @@
 
 Two things live here:
 
-- **Jobs** (BR-JOB): household jobs, of two kinds. A *recurring* job is due a
+- **Jobs** (BR-JOB): household jobs, of three kinds. A *recurring* job is due a
   number of days after it was last done; doing one late restarts its clock from
   then, so nothing piles up. An *ad hoc* job (BR-ADHOC) has no interval: it's
-  raised when it needs doing and goes idle again once done. Jobs can carry an
-  estimate and keep how long they took (BR-TIME).
+  raised when it needs doing and goes idle again once done. A *once-off* job
+  (BR-ONCE) is needed from when it's added; once done it stays a week, then goes.
+  Jobs can carry an estimate and keep how long they took (BR-TIME).
+- **Sessions** (BR-SES): named lists of jobs to do in one go ("Saturday
+  morning", "Before guests"), with the time available. Ticking a job off marks it
+  done; ending a session puts whatever wasn't done back on the list unchanged.
 - **Rooms** (BR-ROOM): each room has its own list of tidy-up tasks (sort a
   cupboard, wipe the skirting boards), like a shopping catalogue. A *room project*
   picks some of them to do this round, like a shop. Once started the project
@@ -30,13 +34,22 @@ MAX_NOTE = 500  # characters in a job's or task's note (BR-NOTE-01)
 MAX_ROOM_LOG = 50  # finished room projects kept (BR-ROOM-07)
 MAX_MINUTES = 1440  # an estimate or a measured time: up to a day (BR-TIME-01, BR-JOB-06)
 MAX_DURATIONS = 10  # measured times kept per job (BR-JOB-06)
+MAX_SESSIONS = 10  # sessions open at once (BR-SES-01)
+MAX_SESSION_LOG = 20  # ended sessions kept (BR-SES-08)
+MAX_SESSION_NAME = 60
+MIN_AVAILABLE, MAX_AVAILABLE = 15, 720  # a session's time available, in minutes (BR-SES-01)
+SESSION_MAX_HOURS = 24  # a session open longer ends at the next midnight (BR-SES-09)
+ONCE_KEEP_DAYS = 7  # a done once-off job is removed this many days later (BR-ONCE-03)
 
 # Job kinds (BR-JOB-01, BR-ADHOC-01)
 RECURRING = "recurring"
 ADHOC = "adhoc"
-KINDS = [RECURRING, ADHOC]
+ONCE = "once"  # BR-ONCE-01
+KINDS = [RECURRING, ADHOC, ONCE]
+_KIND_ALIASES = {"onceoff": ONCE, "oneoff": ONCE, "oneshot": ONCE}
 
-# Job status (BR-JOB-03): due / soon / done for recurring jobs, needed / idle for ad hoc
+# Job status (BR-JOB-03): due / soon / done for recurring jobs, needed / idle for ad hoc,
+# needed / done for once-off (BR-ONCE-02)
 DUE = "due"
 SOON = "soon"
 DONE = "done"
@@ -50,6 +63,10 @@ ACTIVE = "active"
 
 EVENT_JOB_DONE = "job_done"
 EVENT_ROOM_FINISHED = "room_finished"
+EVENT_SESSION_ENDED = "session_ended"
+
+
+_KIND_TEXT = {RECURRING: "a recurring job", ADHOC: "an ad hoc job", ONCE: "a once-off job"}
 
 
 class HouseholdError(Exception):
@@ -93,7 +110,7 @@ def soon_days(every_days: int) -> int:
 
 
 def default_data() -> dict[str, Any]:
-    # sessions / session_log are stored from 0.5.0 but unused until 0.6.0 (named session lists).
+    # sessions: open sessions by id (from 0.6.0; stored empty from 0.5.0). session_log: ended ones.
     return {"jobs": [], "project": None, "room_tasks": [], "room_history": {}, "room_log": [],
             "sessions": {}, "session_log": []}
 
@@ -218,8 +235,9 @@ class HouseholdModel:
     @staticmethod
     def _kind(value: Any) -> str:
         kind = norm(value).replace(" ", "").replace("-", "").replace("_", "") or RECURRING
+        kind = _KIND_ALIASES.get(kind, kind)
         if kind not in KINDS:
-            raise HouseholdError("A job is either recurring or ad hoc")
+            raise HouseholdError("A job is recurring, ad hoc or once-off")
         return kind
 
     @staticmethod
@@ -244,7 +262,8 @@ class HouseholdModel:
     ) -> dict[str, Any]:
         """BR-JOB-01: a named job, optionally in a room and owned. A recurring job repeats
         every N days; an ad hoc one has no interval and starts raised unless told not to
-        (BR-ADHOC-01, BR-ADHOC-03). Any job can have an estimate (BR-TIME-01)."""
+        (BR-ADHOC-01, BR-ADHOC-03); a once-off one is needed from now (BR-ONCE-01).
+        Any job can have an estimate (BR-TIME-01)."""
         name = clean(name)
         if not name:
             raise HouseholdError("Give the job a name")
@@ -259,7 +278,7 @@ class HouseholdModel:
             "id": _new_id(),
             "name": name,
             "kind": kind,
-            # Ad hoc jobs have no interval: anything given is ignored.
+            # Ad hoc and once-off jobs have no interval: anything given is ignored.
             "every_days": self._every(every_days) if kind == RECURRING else None,
             "area_id": area_id or None,
             "owner": owner or None,
@@ -271,7 +290,8 @@ class HouseholdModel:
             "estimate_minutes": self._estimate(estimate_minutes),
             "durations": [],
             "timer": None,
-            "raised": self._ts() if kind == ADHOC and raised else None,
+            # Once-off: raised is when it was added, so it reads "added N days ago".
+            "raised": self._ts() if (kind == ADHOC and raised) or kind == ONCE else None,
         }
         self.jobs.append(job)
         return job
@@ -298,9 +318,16 @@ class HouseholdModel:
             new["every_days"] = self._every(every) if every is not None else job["every_days"]
             new["raised"] = None
         else:
-            if every is not None and job["kind"] == ADHOC:
-                raise HouseholdError(f"'{job['name']}' is ad hoc, so it has no how often. Make it recurring first")
-            new["every_days"] = None  # BR-JOB-07: recurring to ad hoc clears the interval
+            if every is not None and job["kind"] != RECURRING:
+                raise HouseholdError(
+                    f"'{job['name']}' is {_KIND_TEXT[job['kind']]}, so it has no how often. Make it recurring first"
+                )
+            new["every_days"] = None  # BR-JOB-07: recurring to ad hoc or once-off clears the interval
+            if kind == ONCE and job["kind"] != ONCE:
+                # BR-ONCE-04: it's needed from now (an ad hoc job keeps when it was raised).
+                new["raised"] = job.get("raised") if job["kind"] == ADHOC and job.get("raised") else self._ts()
+            elif kind == ADHOC and job["kind"] == ONCE and self.status(job) == DONE:
+                new["raised"] = None  # a done once-off job becomes an idle ad hoc one
         new["kind"] = kind
         if "estimate_minutes" in changes:
             new["estimate_minutes"] = self._estimate(changes["estimate_minutes"])
@@ -313,17 +340,21 @@ class HouseholdModel:
         return job
 
     def remove_job(self, ref: str) -> dict[str, Any]:
+        """Delete a job. It leaves any session it was in (BR-SES-06)."""
         job = self.require_job(ref)
+        self._drop_from_session(job["id"])
         self.data["jobs"] = [j for j in self.jobs if j is not job]
         return job
 
     def complete_job(self, ref: str, by: str | None = None, minutes: int | None = None) -> dict[str, Any]:
         """BR-JOB-02: mark a job done now. A recurring job's next due date counts from
-        today; an ad hoc job goes idle and stays listed (BR-ADHOC-02). Minutes, if given,
-        are kept as how long it took (BR-JOB-06)."""
+        today; an ad hoc job goes idle and stays listed (BR-ADHOC-02); a once-off job is
+        done (BR-ONCE-02). Minutes, if given, are kept as how long it took (BR-JOB-06).
+        A job in an open session is ticked off there too, however it was done (BR-SES-04)."""
         job = self.require_job(ref)
         if minutes is not None:
             minutes = self._minutes(minutes, "How long it took")
+        undo = {k: job.get(k) for k in ("last_done", "last_done_by", "raised")}
         now = self._ts()
         job["last_done"] = now
         job["last_done_by"] = by or None
@@ -332,9 +363,15 @@ class HouseholdModel:
         if minutes is not None:
             job["durations"].append({"at": now, "minutes": minutes, "by": by or None})
             del job["durations"][:-MAX_DURATIONS]
+        session = self.session_of_job(job["id"])
+        if session is not None:
+            earlier = session["ticks"].get(job["id"])
+            # Done twice in one session: unticking still goes back to before the session.
+            session["ticks"][job["id"]] = {"at": now, "by": by or None, "minutes": minutes,
+                                           "undo": earlier["undo"] if earlier else undo}
         self._fire(EVENT_JOB_DONE, {"job_id": job["id"], "name": job["name"], "by": by,
                                     "area_id": job.get("area_id"), "kind": job["kind"],
-                                    "minutes": minutes})
+                                    "minutes": minutes, "session_id": session["id"] if session else None})
         return job
 
     def raise_job(self, ref: str) -> dict[str, Any]:
@@ -342,12 +379,24 @@ class HouseholdModel:
         again moves raised to now (raised is when it was last raised)."""
         job = self.require_job(ref)
         if job["kind"] != ADHOC:
-            raise HouseholdError(f"'{job['name']}' is a recurring job. Only ad hoc jobs can be raised")
+            raise HouseholdError(f"'{job['name']}' is {_KIND_TEXT[job['kind']]}. Only ad hoc jobs can be raised")
         job["raised"] = self._ts()
         return job
 
+    def tidy_once_jobs(self) -> list[dict[str, Any]]:
+        """BR-ONCE-03: a once-off job done a week ago or more is removed, unless it's in
+        an open session (it goes once that session has ended)."""
+        gone = []
+        for job in list(self.jobs):
+            if job["kind"] != ONCE or self.status(job) != DONE or self.session_of_job(job["id"]):
+                continue
+            days = self._days_since(job.get("last_done"))
+            if days is not None and days >= ONCE_KEEP_DAYS:
+                gone.append(self.remove_job(job["id"]))
+        return gone
+
     def next_due(self, job: dict[str, Any]) -> date | None:
-        if job.get("kind") == ADHOC:
+        if job.get("kind", RECURRING) != RECURRING:
             return None
         done = parse_ts(job.get("last_done"))
         if done is None:
@@ -361,9 +410,13 @@ class HouseholdModel:
 
     def status(self, job: dict[str, Any]) -> str:
         """BR-JOB-03: due (today or overdue), soon, or done (nothing to do yet).
-        An ad hoc job is needed (raised) or idle."""
+        An ad hoc job is needed (raised) or idle. A once-off job is needed until it's
+        done after it was added (BR-ONCE-02)."""
         if job.get("kind") == ADHOC:
             return NEEDED if job.get("raised") else IDLE
+        if job.get("kind") == ONCE:
+            done, raised = parse_ts(job.get("last_done")), parse_ts(job.get("raised"))
+            return DONE if done and (raised is None or done >= raised) else NEEDED
         days = (self.next_due(job) - self._today()).days
         if days <= 0:
             return DUE
@@ -373,41 +426,320 @@ class HouseholdModel:
 
     def describe_job(self, job: dict[str, Any]) -> dict[str, Any]:
         nxt = self.next_due(job)
+        session = self.session_of_job(job["id"])
         return {
             **job,
             "next_due": nxt.isoformat() if nxt else None,
             "days_until_due": (nxt - self._today()).days if nxt else None,
             "status": self.status(job),
             "raised_days": self._days_since(job.get("raised")),
+            "session_id": session["id"] if session else None,
+            "session": session["name"] if session else None,
         }
 
     def job_rank(self, job: dict[str, Any]) -> tuple:
-        """BR-JOB-05: the order within a room: due, then needed ad hoc (oldest raised
-        first), then soon, then the rest by next due date, then idle ad hoc."""
+        """BR-JOB-05: the order within a room: due, then needed ad hoc and once-off
+        (oldest first), then soon, then the rest by next due date, then idle ad hoc,
+        then done once-off jobs."""
         status = self.status(job)
         name = norm(job["name"])
         if status == NEEDED:
             return (1, job.get("raised") or "", name)
         if status == IDLE:
             return (4, "", name)
+        if job.get("kind") == ONCE:  # done
+            return (5, "", name)
         due = self.next_due(job).isoformat()
         return ({DUE: 0, SOON: 2}.get(status, 3), due, name)
 
-    def job_groups(self, area_ids: list[str]) -> list[dict[str, Any]]:
+    def pick_rank(self, job: dict[str, Any]) -> tuple:
+        """BR-SES-02: the order to pick from for a session: due, needed, soon, idle,
+        then recurring jobs that aren't due yet (soonest first)."""
+        status = self.status(job)
+        name = norm(job["name"])
+        if status == NEEDED:
+            return (1, job.get("raised") or "", name)
+        if status == IDLE:
+            return (3, "", name)
+        due = self.next_due(job).isoformat()
+        return ({DUE: 0, SOON: 2}.get(status, 4), due, name)
+
+    def job_groups(self, area_ids: list[str], *, picking: bool = False) -> list[dict[str, Any]]:
         """BR-JOB-05: jobs grouped by room, rooms in the given order (area name order),
         then "No room" last (with any job whose room no longer exists). Empty rooms are
-        left out. Each group lists job ids in the order above."""
+        left out. Each group lists job ids in the order above.
+
+        picking: the session picker's order instead (BR-SES-02), leaving out once-off
+        jobs that are already done."""
         known = set(area_ids)
+        rank = self.pick_rank if picking else self.job_rank
         groups: dict[str | None, list[dict[str, Any]]] = {}
         for job in self.jobs:
+            if picking and job["kind"] == ONCE and self.status(job) == DONE:
+                continue
             area = job.get("area_id") if job.get("area_id") in known else None
             groups.setdefault(area, []).append(job)
         out = []
         for area in [*area_ids, None]:
             jobs = groups.get(area)
             if jobs:
-                out.append({"area_id": area, "job_ids": [j["id"] for j in sorted(jobs, key=self.job_rank)]})
+                out.append({"area_id": area, "job_ids": [j["id"] for j in sorted(jobs, key=rank)]})
         return out
+
+    # ============================================================= sessions
+    # A session is a named list of jobs to do in one go (BR-SES-01). Several can be
+    # open at once; a job is in at most one. Ticking one off marks it done for real
+    # (BR-SES-04); ending the session leaves what wasn't done as it was (BR-SES-07).
+
+    @property
+    def sessions(self) -> dict[str, dict[str, Any]]:
+        return self.data["sessions"]
+
+    def open_sessions(self) -> list[dict[str, Any]]:
+        """Open sessions, oldest first."""
+        return sorted(self.sessions.values(), key=lambda s: s.get("started") or "")
+
+    def find_session(self, ref: str | None) -> dict[str, Any] | None:
+        """An open session by id or by name (case-insensitive)."""
+        if ref in self.sessions:
+            return self.sessions[ref]
+        key = norm(ref)
+        return next((s for s in self.sessions.values() if norm(s["name"]) == key), None)
+
+    def require_session(self, ref: str | None) -> dict[str, Any]:
+        """The session named, or the only open one when none is named (BR-SES-03)."""
+        if clean(ref):
+            session = self.find_session(ref)
+            if session is None:
+                raise HouseholdError(f"There's no open session called '{clean(ref)}'")
+            return session
+        open_ = self.open_sessions()
+        if not open_:
+            raise HouseholdError("There's no session open. Start one first")
+        if len(open_) > 1:
+            names = ", ".join(f"'{s['name']}'" for s in open_)
+            raise HouseholdError(f"There are {len(open_)} sessions open ({names}), so say which session")
+        return open_[0]
+
+    def session_of_job(self, job_id: str) -> dict[str, Any] | None:
+        return next((s for s in self.sessions.values() if job_id in s["job_ids"]), None)
+
+    def _session_name(self, value: Any, session: dict[str, Any] | None = None) -> str:
+        name = clean(value)
+        if not name:
+            raise HouseholdError("Give the session a name")
+        if len(name) > MAX_SESSION_NAME:
+            raise HouseholdError(f"A session's name can be up to {MAX_SESSION_NAME} characters")
+        other = self.find_session(name)
+        if other is not None and other is not session:
+            raise HouseholdError(f"There's already a session called '{name}' open")
+        return name
+
+    def _default_session_name(self) -> str:
+        """BR-SES-01: "Session Sat 12 Dec", then "Session Sat 12 Dec 2" and so on."""
+        now = self._now()
+        base = f"Session {now:%a} {now.day} {now:%b}"
+        name, n = base, 1
+        while self.find_session(name) is not None:
+            n += 1
+            name = f"{base} {n}"
+        return name
+
+    @staticmethod
+    def _available(value: Any) -> int | None:
+        if value is None or value == "":
+            return None
+        if isinstance(value, bool):
+            raise HouseholdError("The time available must be a whole number of minutes")
+        try:
+            minutes = int(value)
+        except (TypeError, ValueError) as err:
+            raise HouseholdError("The time available must be a whole number of minutes") from err
+        if not MIN_AVAILABLE <= minutes <= MAX_AVAILABLE:
+            raise HouseholdError(f"The time available must be between {MIN_AVAILABLE} and {MAX_AVAILABLE} minutes")
+        return minutes
+
+    def _jobs_for_session(self, refs: Any, session: dict[str, Any] | None) -> list[dict[str, Any]]:
+        """The jobs named, each once, checking none is in another open session (BR-SES-01)."""
+        if refs is None:
+            return []
+        if isinstance(refs, str):
+            refs = [refs]
+        jobs: list[dict[str, Any]] = []
+        for ref in refs:
+            job = self.require_job(ref)
+            other = self.session_of_job(job["id"])
+            if other is not None and other is not session:
+                raise HouseholdError(f"'{job['name']}' is already in session '{other['name']}'")
+            if job not in jobs:
+                jobs.append(job)
+        return jobs
+
+    def start_session(
+        self, name: str | None = None, available_minutes: int | None = None,
+        jobs: list[str] | str | None = None, by: str | None = None,
+    ) -> dict[str, Any]:
+        """BR-SES-01: open a session, optionally with the time available and some jobs."""
+        if len(self.sessions) >= MAX_SESSIONS:
+            raise HouseholdError(f"There can be up to {MAX_SESSIONS} sessions open. End one first")
+        name = self._session_name(name) if clean(name) else self._default_session_name()
+        available = self._available(available_minutes)
+        picked = self._jobs_for_session(jobs, None)
+        session = {
+            "id": _new_id(),
+            "name": name,
+            "started": self._ts(),
+            "started_by": by or None,
+            "available_minutes": available,
+            "job_ids": [j["id"] for j in picked],
+            "ticks": {},
+            "ended": None,
+        }
+        self.sessions[session["id"]] = session
+        return session
+
+    def update_session(self, ref: str | None, name: str | None = None, **changes: Any) -> dict[str, Any]:
+        """BR-SES-03: rename a session, or change the time available (None for no limit)."""
+        session = self.require_session(ref)
+        new: dict[str, Any] = {}
+        if name is not None:
+            new["name"] = self._session_name(name, session)
+        if "available_minutes" in changes:
+            new["available_minutes"] = self._available(changes["available_minutes"])
+        session.update(new)
+        return session
+
+    def add_to_session(self, jobs: list[str] | str, ref: str | None = None) -> dict[str, Any]:
+        """BR-SES-03: put jobs in a session. A job already in it stays where it is."""
+        session = self.require_session(ref)
+        for job in self._jobs_for_session(jobs, session):
+            if job["id"] not in session["job_ids"]:
+                session["job_ids"].append(job["id"])
+        return session
+
+    def remove_from_session(self, ref: str) -> dict[str, Any]:
+        """BR-SES-03: take a job out of its session. If it was ticked off, it stays done."""
+        job = self.require_job(ref)
+        session = self._drop_from_session(job["id"])
+        if session is None:
+            raise HouseholdError(f"'{job['name']}' isn't in a session")
+        return session
+
+    def _drop_from_session(self, job_id: str) -> dict[str, Any] | None:
+        session = self.session_of_job(job_id)
+        if session is not None:
+            session["job_ids"].remove(job_id)
+            session["ticks"].pop(job_id, None)
+        return session
+
+    def set_session_job(
+        self, ref: str, done: bool = True, minutes: int | None = None, by: str | None = None
+    ) -> dict[str, Any]:
+        """BR-SES-04/05: tick a session's job off (it's done, as with complete_job) or
+        untick it. Unticking puts the job back as it was, unless it's been done again
+        since, in which case that stands."""
+        job = self.require_job(ref)
+        session = self.session_of_job(job["id"])
+        if session is None:
+            raise HouseholdError(f"'{job['name']}' isn't in a session. Add it to one first")
+        tick = session["ticks"].get(job["id"])
+        if done:
+            if tick is None:
+                self.complete_job(job["id"], by, minutes)
+            elif minutes is not None:
+                tick["minutes"] = self._minutes(minutes, "How long it took")
+                for row in job["durations"]:
+                    if row["at"] == tick["at"]:
+                        row["minutes"] = tick["minutes"]
+                        break
+                else:
+                    job["durations"].append({"at": tick["at"], "minutes": tick["minutes"], "by": tick.get("by")})
+                    del job["durations"][:-MAX_DURATIONS]
+            return session
+        if tick is None:
+            return session
+        if job.get("last_done") == tick["at"]:
+            undo = tick.get("undo") or {}
+            for key in ("last_done", "last_done_by", "raised"):
+                job[key] = undo.get(key)
+            job["durations"] = [row for row in job["durations"] if row["at"] != tick["at"]]
+        del session["ticks"][job["id"]]
+        return session
+
+    def end_session(self, ref: str | None = None, by: str | None = None) -> dict[str, Any]:
+        """BR-SES-07/08: close a session. Jobs not done go back to the list unchanged;
+        a record goes in the session log and an event says what was and wasn't done."""
+        session = self.require_session(ref)
+        by_id = {j["id"]: j for j in self.jobs}
+        done, not_done = [], []
+        for job_id in session["job_ids"]:
+            job = by_id.get(job_id)
+            if job is None:
+                continue
+            tick = session["ticks"].get(job_id)
+            if tick:
+                done.append({"name": job["name"], "minutes": tick.get("minutes"), "by": tick.get("by")})
+            else:
+                not_done.append(job["name"])
+        record = {
+            "id": session["id"],
+            "name": session["name"],
+            "started": session["started"],
+            "started_by": session.get("started_by"),
+            "ended": self._ts(),
+            "ended_by": by or None,
+            "available_minutes": session.get("available_minutes"),
+            "done": done,
+            "not_done": not_done,
+        }
+        del self.sessions[session["id"]]
+        log = self.data["session_log"]
+        log.append(record)
+        del log[:-MAX_SESSION_LOG]
+        self._fire(EVENT_SESSION_ENDED, {"session_id": record["id"], "name": record["name"],
+                                          "available_minutes": record["available_minutes"],
+                                          "done": done, "not_done": not_done})
+        return record
+
+    def end_stale_sessions(self) -> list[dict[str, Any]]:
+        """BR-SES-09: run at midnight: a session open more than a day ends."""
+        now = self._now()
+        stale = [s for s in self.open_sessions()
+                 if (started := parse_ts(s.get("started"))) is None
+                 or now - started > timedelta(hours=SESSION_MAX_HOURS)]
+        return [self.end_session(s["id"]) for s in stale]
+
+    def describe_session(self, session: dict[str, Any]) -> dict[str, Any]:
+        """A session with its jobs and totals (BR-SES-01): planned is the sum of the
+        estimates known, with how many have none; done is the time taken (or the estimate
+        where no time was given); remaining is the time available less planned."""
+        by_id = {j["id"]: j for j in self.jobs}
+        jobs = []
+        for job_id in session["job_ids"]:
+            job = by_id.get(job_id)
+            if job is None:
+                continue
+            tick = session["ticks"].get(job_id)
+            jobs.append({**self.describe_job(job), "done": bool(tick),
+                         "done_by": tick.get("by") if tick else None,
+                         "done_minutes": tick.get("minutes") if tick else None})
+        planned = sum(j["estimate_minutes"] for j in jobs if j.get("estimate_minutes"))
+        done_minutes = sum((j["done_minutes"] or j.get("estimate_minutes") or 0) for j in jobs if j["done"])
+        available = session.get("available_minutes")
+        return {
+            "id": session["id"],
+            "name": session["name"],
+            "started": session["started"],
+            "started_by": session.get("started_by"),
+            "available_minutes": available,
+            "jobs": jobs,
+            "done": sum(1 for j in jobs if j["done"]),
+            "total": len(jobs),
+            "planned_minutes": planned,
+            "unknown_count": sum(1 for j in jobs if not j.get("estimate_minutes")),
+            "done_minutes": done_minutes,
+            "remaining_minutes": available - planned if available is not None else None,
+        }
 
     # ========================================================= room tasks
     # Each room (area) has its own list of tidy-up tasks, kept for good (BR-ROOM-01).
@@ -666,4 +998,6 @@ class HouseholdModel:
             "room_history": dict(self.data["room_history"]),
             "room_lists": self.room_lists(),
             "room_log": list(reversed(self.data["room_log"][-20:])),  # newest first
+            "sessions": [self.describe_session(s) for s in self.open_sessions()],
+            "session_log": list(reversed(self.data["session_log"])),  # newest first
         }

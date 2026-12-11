@@ -10,8 +10,9 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
+from homeassistant.util import slugify
 
-from .const import DOMAIN, SIGNAL_JOB_ADDED
+from .const import DOMAIN, SIGNAL_JOB_ADDED, SIGNAL_SESSION_ADDED
 from .manager import HouseholdManager
 
 
@@ -47,7 +48,7 @@ class JobEntity(HouseholdEntity):
             name=job["name"] if job else "Job",
             model="Household job",
             entry_type=DeviceEntryType.SERVICE,
-            via_device=(DOMAIN, manager.entry_id),
+            via_device_id=manager.device_id,
         )
 
     @property
@@ -75,6 +76,60 @@ class ProjectEntity(HouseholdEntity):
             name=manager.name,
             entry_type=DeviceEntryType.SERVICE,
         )
+
+
+class SessionEntity(HouseholdEntity):
+    """One open session's entity, on the household's device. It's named after the
+    session, and goes (registry entry and all) when the session ends (BR-SES-01)."""
+
+    def __init__(self, manager: HouseholdManager, session_id: str, platform: str, unique_id: str) -> None:
+        super().__init__(manager)
+        self.session_id = session_id
+        self._attr_unique_id = unique_id
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, manager.entry_id)})
+        session = self.session
+        # sensor.household_session_<name>: "Session Sat 12 Dec" gives ..._session_sat_12_dec.
+        name = (session or {}).get("name") or session_id
+        slug = slugify(name.removeprefix("Session ").removeprefix("session ")) or session_id
+        self.entity_id = f"{platform}.household_session_{slug}"
+
+    @property
+    def session(self) -> dict[str, Any] | None:
+        return self.model.sessions.get(self.session_id)
+
+    @property
+    def name(self) -> str | None:
+        session = self.session
+        return session["name"] if session else None
+
+    @property
+    def available(self) -> bool:
+        return self.session is not None
+
+    @callback
+    def _changed(self) -> None:
+        if self.session is not None and self.hass is not None:
+            self.async_write_ha_state()
+
+
+@callback
+def async_setup_session_platform(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    manager: HouseholdManager,
+    add: Callable[[list[Entity]], None],
+    make: Callable[[HouseholdManager, str], Entity],
+) -> None:
+    """Add an entity for every open session now, and for each session started later."""
+    add([make(manager, session_id) for session_id in manager.model.sessions])
+
+    @callback
+    def added(session_id: str) -> None:
+        add([make(manager, session_id)])
+
+    entry.async_on_unload(
+        async_dispatcher_connect(hass, SIGNAL_SESSION_ADDED.format(entry.entry_id), added)
+    )
 
 
 @callback

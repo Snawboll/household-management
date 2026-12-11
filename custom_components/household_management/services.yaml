@@ -11,6 +11,7 @@ add_job:
           options:
             - recurring
             - adhoc
+            - once
           translation_key: kind
     every_days:
       example: "7"
@@ -61,6 +62,7 @@ update_job:
           options:
             - recurring
             - adhoc
+            - once
           translation_key: kind
     every_days:
       selector:
@@ -182,3 +184,80 @@ select_room_task:
     selected:
       selector:
         boolean:
+start_session:
+  fields:
+    name:
+      example: "Saturday morning"
+      selector:
+        text:
+    available_minutes:
+      example: "90"
+      selector:
+        number:
+          min: 15
+          max: 720
+          mode: box
+          unit_of_measurement: min
+    jobs:
+      example: '["Vacuum", "Change the sheets"]'
+      selector:
+        text:
+          multiple: true
+rename_session:
+  fields:
+    session:
+      example: "Saturday morning"
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    available_minutes:
+      selector:
+        number:
+          min: 15
+          max: 720
+          mode: box
+          unit_of_measurement: min
+add_to_session:
+  fields:
+    job:
+      required: true
+      example: "Vacuum"
+      selector:
+        text:
+          multiple: true
+    session:
+      selector:
+        text:
+remove_from_session:
+  fields:
+    job:
+      required: true
+      example: "Vacuum"
+      selector:
+        text:
+set_session_job:
+  fields:
+    job:
+      required: true
+      example: "Vacuum"
+      selector:
+        text:
+    done:
+      default: true
+      selector:
+        boolean:
+    minutes:
+      selector:
+        number:
+          min: 1
+          max: 1440
+          mode: box
+          unit_of_measurement: min
+end_session:
+  fields:
+    session:
+      example: "Saturday morning"
+      selector:
+        text:

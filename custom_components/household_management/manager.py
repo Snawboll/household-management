@@ -7,13 +7,13 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import area_registry as ar, device_registry as dr
+from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, SIGNAL_JOB_ADDED, STORAGE_MINOR_VERSION, STORAGE_VERSION
+from .const import DOMAIN, SIGNAL_JOB_ADDED, SIGNAL_SESSION_ADDED, STORAGE_MINOR_VERSION, STORAGE_VERSION
 from .model import HouseholdError, HouseholdModel, default_data, normalise
 
 if TYPE_CHECKING:
@@ -54,6 +54,7 @@ class HouseholdManager:
         )
         self._listeners: list[Callable[[], None]] = []
         self._unsubs: list[CALLBACK_TYPE] = []
+        self.device_id: str | None = None  # the household's own device, set up in __init__
 
     @staticmethod
     async def async_remove_store(hass: HomeAssistant, entry_id: str) -> None:
@@ -112,7 +113,9 @@ class HouseholdManager:
 
     @callback
     def _midnight(self, _now: Any) -> None:
-        self._notify()  # due / soon / done depend on the date
+        """Due / soon / done depend on the date. Sessions open over a day end (BR-SES-09),
+        and once-off jobs done a week ago go (BR-ONCE-03)."""
+        self.run(lambda m: (m.end_stale_sessions(), m.tidy_once_jobs()))
 
     # ----------------------------------------------------------- changes
 
@@ -120,14 +123,51 @@ class HouseholdManager:
     def run(self, func: Callable[[HouseholdModel], T]) -> T:
         """Apply one change atomically (no awaits), then save, sync devices and notify."""
         before = {j["id"] for j in self.model.jobs}
+        sessions_before = set(self.model.sessions)
         try:
             result = func(self.model)
         except HouseholdError as err:
             raise ServiceValidationError(str(err)) from err
         self._store.async_delay_save(lambda: self.model.data, 1)
         self._sync_devices(before)
+        self._sync_sessions(sessions_before)
         self._notify()
         return result
+
+    # ----------------------------------------------------------- sessions
+
+    def session_unique_ids(self, session_id: str) -> list[tuple[str, str]]:
+        """(platform, unique id) of each entity a session has."""
+        base = f"{self.entry_id}_session_{session_id}"
+        return [("sensor", base), ("todo", f"{base}_list")]
+
+    @callback
+    def _sync_sessions(self, before: set[str]) -> None:
+        """BR-SES-01: a new session gets its sensor and to-do list; an ended one loses
+        them, registry entries included, so its name can be used again."""
+        now = set(self.model.sessions)
+        for session_id in now - before:
+            async_dispatcher_send(self.hass, SIGNAL_SESSION_ADDED.format(self.entry_id), session_id)
+        for session_id in before - now:
+            self.remove_session_entities(session_id)
+
+    @callback
+    def remove_session_entities(self, session_id: str) -> None:
+        ent_reg = er.async_get(self.hass)
+        for platform, unique_id in self.session_unique_ids(session_id):
+            if entity_id := ent_reg.async_get_entity_id(platform, DOMAIN, unique_id):
+                ent_reg.async_remove(entity_id)
+
+    @callback
+    def remove_orphan_session_entities(self) -> None:
+        """Entities left from sessions that are no longer open (ended while unloaded)."""
+        ent_reg = er.async_get(self.hass)
+        prefix = f"{self.entry_id}_session_"
+        for entry in er.async_entries_for_config_entry(ent_reg, self.entry_id):
+            if entry.unique_id.startswith(prefix):
+                session_id = entry.unique_id[len(prefix):].removesuffix("_list")
+                if session_id not in self.model.sessions:
+                    ent_reg.async_remove(entry.entity_id)
 
     # ----------------------------------------------------------- devices & areas
 
@@ -141,7 +181,7 @@ class HouseholdManager:
         dev_reg = dr.async_get(self.hass)
         now = {j["id"] for j in self.model.jobs}
         for job_id in before - now:
-            device = dev_reg.async_get_device(identifiers={self.job_device_identifier(job_id)})
+            device = dev_reg.async_get_device_by_identifier(self.job_device_identifier(job_id), self.entry_id)
             if device:
                 dev_reg.async_remove_device(device.id)
         for job_id in now - before:
@@ -152,7 +192,7 @@ class HouseholdManager:
     def apply_areas(self) -> None:
         dev_reg = dr.async_get(self.hass)
         for job in self.model.jobs:
-            device = dev_reg.async_get_device(identifiers={self.job_device_identifier(job["id"])})
+            device = dev_reg.async_get_device_by_identifier(self.job_device_identifier(job["id"]), self.entry_id)
             if device and device.area_id != job.get("area_id"):
                 dev_reg.async_update_device(device.id, area_id=job.get("area_id"))
 

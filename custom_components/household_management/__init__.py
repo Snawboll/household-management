@@ -32,13 +32,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseholdConfigEntry) ->
     manager = HouseholdManager(hass, entry)
     await manager.async_load()
     entry.runtime_data = manager
+    manager.remove_orphan_session_entities()
     # The household's own device first: each job's device hangs off it.
-    dr.async_get(hass).async_get_or_create(
+    manager.device_id = dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, entry.entry_id)},
         name=entry.title,
         entry_type=dr.DeviceEntryType.SERVICE,
-    )
+    ).id
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     manager.apply_areas()  # job devices exist now: put each in its room
     manager.async_start()

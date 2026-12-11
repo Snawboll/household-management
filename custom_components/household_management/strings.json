@@ -31,6 +31,14 @@
           "planning": "Planning",
           "active": "Under way"
         }
+      },
+      "session": {
+        "state": {
+          "active": "Active"
+        }
+      },
+      "sessions": {
+        "name": "Sessions"
       }
     },
     "button": {
@@ -46,13 +54,16 @@
     "todo": {
       "room_project_list": {
         "name": "Room project"
+      },
+      "session_list": {
+        "name": "Session"
       }
     }
   },
   "services": {
     "add_job": {
       "name": "Add job",
-      "description": "Add a household job. A recurring job is due straight away unless you say when it was last done. An ad hoc job has no schedule and starts as needed unless you say otherwise.",
+      "description": "Add a household job. A recurring job is due straight away unless you say when it was last done. An ad hoc job has no schedule and starts as needed unless you say otherwise. A once-off job is needed from now; once done it's kept for a week, then removed.",
       "fields": {
         "name": {
           "name": "Name",
@@ -60,11 +71,11 @@
         },
         "kind": {
           "name": "Kind",
-          "description": "Recurring (repeats every so many days) or ad hoc (done when it's needed, no schedule)."
+          "description": "Recurring (repeats every so many days), ad hoc (done when it's needed, no schedule) or once-off (done once, then removed a week later)."
         },
         "every_days": {
           "name": "Every (days)",
-          "description": "How many days after it's done it's due again. Required for a recurring job; ignored for an ad hoc one."
+          "description": "How many days after it's done it's due again. Required for a recurring job; ignored for ad hoc and once-off ones."
         },
         "estimate_minutes": {
           "name": "Estimate (minutes)",
@@ -106,7 +117,7 @@
         },
         "kind": {
           "name": "Kind",
-          "description": "Recurring or ad hoc. Making a job ad hoc clears how often; making it recurring needs how often."
+          "description": "Recurring, ad hoc or once-off. Making a job ad hoc or once-off clears how often; making it recurring needs how often. A job made once-off is needed from now."
         },
         "every_days": {
           "name": "Every (days)",
@@ -270,13 +281,102 @@
           "description": "Unpick with false."
         }
       }
+    },
+    "start_session": {
+      "name": "Start session",
+      "description": "Open a named list of jobs to do in one go, with the time you have. Jobs ticked off are done; whatever's left goes back on the list when the session ends.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Up to 60 characters. Defaults to the day, e.g. Session Sat 12 Dec."
+        },
+        "available_minutes": {
+          "name": "Time available (minutes)",
+          "description": "How long you have, 15 to 720 minutes. Leave out for no limit."
+        },
+        "jobs": {
+          "name": "Jobs",
+          "description": "Jobs to put in it, by name. A job can be in only one open session."
+        }
+      }
+    },
+    "rename_session": {
+      "name": "Change session",
+      "description": "Rename a session, or change the time available.",
+      "fields": {
+        "session": {
+          "name": "Session",
+          "description": "The session's name. Can be left out when only one session is open."
+        },
+        "name": {
+          "name": "New name",
+          "description": "Up to 60 characters."
+        },
+        "available_minutes": {
+          "name": "Time available (minutes)",
+          "description": "15 to 720 minutes. Empty for no limit."
+        }
+      }
+    },
+    "add_to_session": {
+      "name": "Add to session",
+      "description": "Put jobs in a session.",
+      "fields": {
+        "job": {
+          "name": "Jobs",
+          "description": "The jobs' names or ids."
+        },
+        "session": {
+          "name": "Session",
+          "description": "The session's name. Can be left out when only one session is open."
+        }
+      }
+    },
+    "remove_from_session": {
+      "name": "Remove from session",
+      "description": "Take a job out of its session. If it was ticked off, it stays done.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "The job's name or id."
+        }
+      }
+    },
+    "set_session_job": {
+      "name": "Tick session job",
+      "description": "Tick a session's job off (it's done) or untick it (it goes back to how it was).",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "The job's name or id."
+        },
+        "done": {
+          "name": "Done",
+          "description": "On to tick it off, off to untick it."
+        },
+        "minutes": {
+          "name": "Minutes taken",
+          "description": "How long it took, 1 to 1440 minutes."
+        }
+      }
+    },
+    "end_session": {
+      "name": "End session",
+      "description": "Close a session. Jobs not ticked off go back to the list unchanged.",
+      "fields": {
+        "session": {
+          "name": "Session",
+          "description": "The session's name. Can be left out when only one session is open."
+        }
+      }
     }
   },
   "selector": {
     "kind": {
       "options": {
         "recurring": "Recurring",
-        "adhoc": "Ad hoc"
+        "adhoc": "Ad hoc",
+        "once": "Once-off"
       }
     }
   }

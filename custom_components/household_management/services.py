@@ -1,4 +1,4 @@
-"""Actions (services) for jobs and the room project (§5)."""
+"""Actions (services) for jobs, sessions and the room project (§5)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,12 @@ from .people import check_person, person_for_user
 
 EVERY = vol.All(vol.Coerce(int), vol.Range(min=1, max=3650))
 MINUTES = vol.All(vol.Coerce(int), vol.Range(min=1, max=1440))
-KIND = vol.All(cv.string, vol.Lower, vol.In(["recurring", "adhoc", "ad hoc", "ad_hoc", "ad-hoc"]))
+KIND = vol.All(cv.string, vol.Lower, vol.In([
+    "recurring", "adhoc", "ad hoc", "ad_hoc", "ad-hoc",
+    "once", "once off", "once-off", "once_off", "oneoff", "one-off", "one off",
+]))
+AVAILABLE = vol.Any(None, "", vol.All(vol.Coerce(int), vol.Range(min=15, max=720)))
+SESSION = {vol.Optional("session"): vol.Any(None, cv.string)}  # the only open one if not given
 JOB = {vol.Required("job"): cv.string}
 OWNER = vol.Any(None, "", cv.entity_id)
 
@@ -85,6 +90,43 @@ def _complete_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dic
 def _raise_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
     job = m.run(lambda model: model.raise_job(d["job"]))
     return _describe(m, job)
+
+
+def _session(m: HouseholdManager, session: dict[str, Any] | None) -> dict[str, Any] | None:
+    if session is None:
+        return None
+    d = m.model.describe_session(session)
+    for job in d["jobs"]:
+        job["room"] = m.area_name(job.get("area_id"))
+    return d
+
+
+def _start_session(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    session = m.run(lambda model: model.start_session(d.get("name"), d.get("available_minutes"), d.get("jobs"), by))
+    return _session(m, session)
+
+
+def _rename_session(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    if "name" not in d and "available_minutes" not in d:
+        raise ServiceValidationError("Give a new name or the time available")
+    changes = {"available_minutes": d["available_minutes"]} if "available_minutes" in d else {}
+    return _session(m, m.run(lambda model: model.update_session(d.get("session"), d.get("name"), **changes)))
+
+
+def _add_to_session(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    return _session(m, m.run(lambda model: model.add_to_session(d["job"], d.get("session"))))
+
+
+def _remove_from_session(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    return _session(m, m.run(lambda model: model.remove_from_session(d["job"])))
+
+
+def _set_session_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    return _session(m, m.run(lambda model: model.set_session_job(d["job"], d.get("done", True), d.get("minutes"), by)))
+
+
+def _end_session(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    return m.run(lambda model: model.end_session(d.get("session"), by))
 
 
 def _set_room(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
@@ -194,6 +236,25 @@ SERVICES: dict[str, tuple[dict, Handler]] = {
     "remove_job": (JOB, _remove_job),
     "complete_job": ({**JOB, vol.Optional("minutes"): MINUTES}, _complete_job),
     "raise_job": (JOB, _raise_job),
+    "start_session": (
+        {
+            vol.Optional("name"): vol.Any(None, cv.string),
+            vol.Optional("available_minutes"): AVAILABLE,
+            vol.Optional("jobs"): vol.All(cv.ensure_list, [cv.string]),
+        },
+        _start_session,
+    ),
+    "rename_session": (
+        {**SESSION, vol.Optional("name"): cv.string, vol.Optional("available_minutes"): AVAILABLE},
+        _rename_session,
+    ),
+    "add_to_session": ({vol.Required("job"): vol.All(cv.ensure_list, [cv.string]), **SESSION}, _add_to_session),
+    "remove_from_session": (JOB, _remove_from_session),
+    "set_session_job": (
+        {**JOB, vol.Optional("done", default=True): cv.boolean, vol.Optional("minutes"): MINUTES},
+        _set_session_job,
+    ),
+    "end_session": (SESSION, _end_session),
     "set_room": ({vol.Optional("room"): cv.string}, _set_room),
     "add_room_task": (
         {vol.Required("name"): cv.string, vol.Optional("room"): cv.string, vol.Optional("note"): vol.Any(None, cv.string)},

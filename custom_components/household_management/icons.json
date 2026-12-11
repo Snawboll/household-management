@@ -17,6 +17,12 @@
           "active": "mdi:home-clock-outline",
           "planning": "mdi:clipboard-list-outline"
         }
+      },
+      "session": {
+        "default": "mdi:clipboard-list-outline"
+      },
+      "sessions": {
+        "default": "mdi:clipboard-multiple-outline"
       }
     },
     "button": {
@@ -32,6 +38,9 @@
     "todo": {
       "room_project_list": {
         "default": "mdi:format-list-checks"
+      },
+      "session_list": {
+        "default": "mdi:clipboard-check-outline"
       }
     }
   },
@@ -74,6 +83,24 @@
     },
     "select_room_task": {
       "service": "mdi:checkbox-marked-outline"
+    },
+    "start_session": {
+      "service": "mdi:clipboard-plus-outline"
+    },
+    "rename_session": {
+      "service": "mdi:pencil"
+    },
+    "add_to_session": {
+      "service": "mdi:playlist-plus"
+    },
+    "remove_from_session": {
+      "service": "mdi:playlist-remove"
+    },
+    "set_session_job": {
+      "service": "mdi:checkbox-marked-outline"
+    },
+    "end_session": {
+      "service": "mdi:flag-checkered"
     }
   }
 }

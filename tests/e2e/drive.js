@@ -169,6 +169,73 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await expect(/✗ Wash the couch cushion covers/, "not done shown");
   await shot("7-past-room");
 
+  // ------------------------------------------------ 0.6.0: sessions (BR-SES)
+  const mount = (config) => page.evaluate(async ([b, t, c]) => {
+    document.body.innerHTML = "";
+    const el = document.createElement("household-management-card");
+    el.setConfig(c);
+    el.hass = await window.makeHass(b, t);
+    document.body.appendChild(el);
+  }, [base, token, config]);
+  await mount({ show: "session" });
+  await expect(/No sessions open/, "no sessions");
+  await click("#body [data-action=new-session]");
+  await expect(/New session/, "new session sheet");
+  await card.locator("#s-name").fill("Saturday morning");
+  await click("#s-time [data-min='60']");
+  await shot("8-new-session");
+  await click("#dlg [data-action=session-save]");
+  await expect(/Add to Saturday morning/, "picker opens");
+  await expect(/fits/, "fits hint");
+  const pick = (name) => card.locator("#dlg .row", { hasText: name }).locator("[data-action=session-toggle]").click();
+  await pick("Vacuum the couch");
+  await expect(/1 picked/, "one picked");
+  await pick("Clean the windows");
+  await expect(/Planned ~1 h of 1 h · 0 min spare/, "planned against time");
+  await pick("Wipe out the fridge");
+  await expect(/Planned ~1 h \+ 1 \? of 1 h/, "unknown estimate counted as ?");
+  await shot("9-session-picker");
+  await click("#dlg [data-action=close]");
+  await expect(/0\/3/, "session card");
+  await card.locator(".session .row", { hasText: "Vacuum the couch" }).locator("[data-action=session-tick]").click();
+  await expect(/1\/3/, "ticked in session");
+  await card.locator(".session .row", { hasText: "Wipe out the fridge" }).locator("[data-action=session-remove]").click();
+  await expect(/1\/2/, "removed from session");
+  await shot("10-session");
+  // A second session: jobs in the first can't be picked again.
+  await click("#new-session");
+  await click("#s-time [data-min='']");
+  await click("#dlg [data-action=session-save]");
+  await expect(/Add to Session /, "second session picker");
+  await expect(/in Saturday morning/, "shows which session a job is in");
+  if (!(await card.locator("#dlg .row", { hasText: "Clean the windows" }).locator("[data-action=session-toggle]").isDisabled()))
+    throw new Error("a job in another session can be picked");
+  await click("#dlg [data-action=close]");
+  await expect(/no time limit/, "no limit");
+  await card.locator(".session", { hasText: "Saturday morning" }).locator("[data-action=session-end]").click();
+  await expect(/Saturday morning ended · 1 done · 1 back on the list/, "ended");
+  await shot("11-session-ended");
+
+  // ------------------------------------------------ 0.6.0: one person's jobs, once-off jobs
+  await mount({ owner: "person.kelsie", show: "regular" });
+  await expect(/Kelsie's jobs/, "owner title");
+  await expect(/Change the sheets/, "Kelsie's job shown");
+  if (/Clean the shower screen/.test(await text())) throw new Error("someone else's job shown");
+  if (/Clear the gutters/.test(await text())) throw new Error("unowned job shown without include_unowned");
+  await click("[data-action=new-job]");
+  if ((await card.locator("#f-owner").inputValue()) !== "person.kelsie") throw new Error("new job not preset to Kelsie");
+  await card.locator("#f-name").fill("Fix the gate");
+  await click("#f-kind [data-kind=once]");
+  if (await card.locator("#f-often").isVisible()) throw new Error("how often shown for a once-off job");
+  if (await card.locator("#f-raised").isVisible()) throw new Error("needs doing now shown for a once-off job");
+  await click("#dlg [data-action=save-job]");
+  await expect(/Added today · Once-off/, "once-off added");
+  await row("Fix the gate").locator("[data-action=done]").click();
+  await expect(/Done today · goes in 7 days/, "once-off done");
+  await shot("12-kelsies-jobs");
+  await mount({ owner: "person.kelsie", include_unowned: true, show: "regular" });
+  await expect(/Clear the gutters/, "unowned included");
+
   console.log(JSON.stringify({ ok: true, errors }));
   await browser.close();
 })().catch((e) => {

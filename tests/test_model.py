@@ -240,7 +240,8 @@ def test_done_on_a_raised_adhoc_job_makes_it_idle_and_keeps_it(model, events):  
     assert job["last_done"] and job["last_done_by"] == "person.kelsie"
     assert job in model.jobs and model.snapshot()["jobs"][0]["name"] == "Clean the windows"
     assert events[-1] == (m.EVENT_JOB_DONE, {"job_id": job["id"], "name": "Clean the windows", "by": "person.kelsie",
-                                             "area_id": None, "kind": "adhoc", "minutes": 40})
+                                             "area_id": None, "kind": "adhoc", "minutes": 40,
+                                                 "session_id": None})
 
 
 def test_raise_job_on_an_idle_job_makes_it_needed(model, clock):  # AT-04, BR-ADHOC-02
@@ -261,7 +262,7 @@ def test_add_recurring_job_without_every_days_is_refused(model):  # AT-05
         model.add_job("Mop the floors")
     with pytest.raises(m.HouseholdError, match="needs how often"):
         model.add_job("Mop the floors", kind="recurring")
-    with pytest.raises(m.HouseholdError, match="recurring or ad hoc"):
+    with pytest.raises(m.HouseholdError, match="recurring, ad hoc or once-off"):
         model.add_job("Mop the floors", 7, kind="sometimes")
     assert model.jobs == []
 
@@ -373,3 +374,200 @@ def test_normalise_makes_0_4_jobs_recurring():  # NFR-03
     assert (job["kind"], job["estimate_minutes"], job["durations"], job["timer"], job["raised"]) == (
         "recurring", None, [], None, None)
     assert data["sessions"] == {} and data["session_log"] == []
+
+
+# ================================================================ 0.6.0: once-off jobs
+
+
+def test_once_off_job_is_needed_then_done_then_tidied_after_a_week(model, clock):  # BR-ONCE-01..03
+    job = model.add_job("Fix the gate", kind="one-off", every_days=7, estimate_minutes=45)
+    assert job["kind"] == m.ONCE and job["every_days"] is None and job["raised"]
+    assert model.status(job) == m.NEEDED and model.next_due(job) is None
+    clock.advance(2)
+    assert model.describe_job(job)["raised_days"] == 2
+    model.complete_job("Fix the gate", by="person.elijah")
+    assert model.status(job) == m.DONE
+    model.add_job("Tidy", 7)
+    assert model.snapshot()["jobs"][-1]["name"] == "Fix the gate"  # done once-off jobs sort last
+    with pytest.raises(m.HouseholdError, match="once-off job. Only ad hoc jobs can be raised"):
+        model.raise_job("Fix the gate")
+    clock.advance(6)
+    assert model.tidy_once_jobs() == [] and job in model.jobs
+    clock.advance(1)
+    assert [j["name"] for j in model.tidy_once_jobs()] == ["Fix the gate"]
+    assert model.find_job("Fix the gate") is None
+
+
+def test_once_off_job_in_an_open_session_isnt_tidied(model, clock):  # BR-ONCE-03
+    model.add_job("Fix the gate", kind="once off")
+    model.start_session("Weekend", jobs=["Fix the gate"])
+    model.set_session_job("Fix the gate")
+    clock.advance(8)
+    assert model.tidy_once_jobs() == []
+    model.end_session()
+    assert [j["name"] for j in model.tidy_once_jobs()] == ["Fix the gate"]
+
+
+def test_kind_changes_to_and_from_once_off(model, clock):  # BR-ONCE-04
+    job = model.add_job("Bins", 7)
+    model.complete_job("Bins")
+    clock.advance(1)
+    model.update_job("Bins", kind="once")
+    assert job["every_days"] is None and model.status(job) == m.NEEDED  # needed again from now
+    with pytest.raises(m.HouseholdError, match="once-off job, so it has no how often"):
+        model.update_job("Bins", every_days=3)
+    model.complete_job("Bins")
+    model.update_job("Bins", kind="adhoc")
+    assert model.status(job) == m.IDLE  # a done once-off job becomes an idle ad hoc one
+    clock.t += timedelta(minutes=1)
+    model.raise_job("Bins")
+    raised = job["raised"]
+    clock.advance(1)
+    model.update_job("Bins", kind="once")
+    assert job["raised"] == raised and model.status(job) == m.NEEDED
+    model.update_job("Bins", kind="recurring", every_days=7)
+    assert job["raised"] is None and job["kind"] == m.RECURRING
+    with pytest.raises(m.HouseholdError, match="recurring, ad hoc or once-off"):
+        model.update_job("Bins", kind="sometimes")
+
+
+# ================================================================ 0.6.0: sessions
+
+
+def test_start_session_with_default_name_and_jobs(model, clock):  # BR-SES-01
+    model.add_job("Vacuum", 7, estimate_minutes=30)
+    model.add_job("Dust", 14)
+    s = model.start_session(jobs=["vacuum", "Dust", "Vacuum"], available_minutes=60, by="person.kelsie")
+    assert s["name"] == "Session Thu 3 Dec" and s["started_by"] == "person.kelsie"
+    assert len(s["job_ids"]) == 2
+    assert model.start_session()["name"] == "Session Thu 3 Dec 2"
+    d = model.describe_session(s)
+    assert (d["planned_minutes"], d["unknown_count"], d["remaining_minutes"], d["done"], d["total"]) == (30, 1, 30, 0, 2)
+    assert model.describe_job(model.find_job("Dust"))["session"] == "Session Thu 3 Dec"
+
+
+def test_session_rules(model):  # BR-SES-01, BR-SES-03
+    model.add_job("Vacuum", 7)
+    model.start_session("Saturday", jobs=["Vacuum"])
+    with pytest.raises(m.HouseholdError, match="already a session called 'saturday'"):
+        model.start_session("saturday")
+    with pytest.raises(m.HouseholdError, match="already in session 'Saturday'"):
+        model.start_session("Sunday", jobs=["Vacuum"])
+    with pytest.raises(m.HouseholdError, match="between 15 and 720"):
+        model.start_session("Sunday", available_minutes=10)
+    with pytest.raises(m.HouseholdError, match="up to 60 characters"):
+        model.start_session("x" * 61)
+    with pytest.raises(m.HouseholdError, match="no job called 'Nope'"):
+        model.start_session("Sunday", jobs=["Nope"])
+    assert len(model.sessions) == 1  # nothing refused was half-made
+    model.start_session("Sunday")
+    with pytest.raises(m.HouseholdError, match=r"2 sessions open \('Saturday', 'Sunday'\), so say which session"):
+        model.end_session()
+    for i in range(8):
+        model.start_session(f"S{i}")
+    with pytest.raises(m.HouseholdError, match="up to 10 sessions"):
+        model.start_session("One more")
+    model.update_session("Sunday", name="Sunday arvo", available_minutes=90)
+    assert model.find_session("sunday ARVO")["available_minutes"] == 90
+    model.update_session("Sunday arvo", available_minutes=None)
+    assert model.find_session("Sunday arvo")["available_minutes"] is None
+
+
+def test_tick_marks_done_untick_restores(model, clock, events):  # BR-SES-04/05, AT-09
+    job = model.add_job("Windows", kind="adhoc")
+    before = {**job, "durations": list(job["durations"])}
+    s = model.start_session("Sat", jobs=["Windows"])
+    model.set_session_job("Windows", True, minutes=25, by="person.elijah")
+    assert model.status(job) == m.IDLE and job["durations"][-1]["minutes"] == 25
+    assert events[-1][1]["session_id"] == s["id"]
+    assert model.describe_session(s)["done_minutes"] == 25
+    model.set_session_job("Windows", False)
+    assert {k: job[k] for k in ("last_done", "last_done_by", "raised", "durations")} == \
+        {k: before[k] for k in ("last_done", "last_done_by", "raised", "durations")}
+    assert s["ticks"] == {}
+
+
+def test_untick_after_done_again_keeps_the_later_done(model, clock):  # BR-SES-05
+    job = model.add_job("Bins", 7)
+    model.start_session("Sat", jobs=["Bins"])
+    model.set_session_job("Bins")
+    clock.t += timedelta(minutes=5)
+    model.complete_job("Bins", by="person.kelsie")  # done elsewhere: ticked here too
+    later = job["last_done"]
+    s = model.find_session("Sat")
+    assert s["ticks"][job["id"]]["at"] == later
+    job["last_done"] = "2026-12-03T10:00:00+11:00"  # changed again outside the session
+    model.set_session_job("Bins", False)
+    assert job["last_done"] == "2026-12-03T10:00:00+11:00" and s["ticks"] == {}
+
+
+def test_completing_a_job_elsewhere_ticks_it_in_its_session(model):  # BR-SES-04
+    model.add_job("Bins", 7)
+    s = model.start_session("Sat", jobs=["Bins"])
+    model.complete_job("Bins", by="person.kelsie")
+    assert model.describe_session(s)["done"] == 1
+
+
+def test_end_session_logs_and_leaves_the_rest(model, clock, events):  # BR-SES-07/08, AT-10
+    model.add_job("Vacuum", 7, estimate_minutes=30)
+    dust = model.add_job("Dust", 14)
+    s = model.start_session("Sat", 60, ["Vacuum", "Dust"])
+    model.set_session_job("Vacuum", minutes=20, by="person.kelsie")
+    record = model.end_session("sat", by="person.kelsie")
+    assert record["done"] == [{"name": "Vacuum", "minutes": 20, "by": "person.kelsie"}]
+    assert record["not_done"] == ["Dust"]
+    assert events[-1] == (m.EVENT_SESSION_ENDED, {"session_id": s["id"], "name": "Sat", "available_minutes": 60,
+                                                   "done": record["done"], "not_done": ["Dust"]})
+    assert model.sessions == {} and model.status(dust) == m.DUE and dust["last_done"] is None
+    assert model.snapshot()["session_log"][0]["name"] == "Sat"
+    for i in range(25):
+        model.start_session(f"S{i}")
+        model.end_session()
+    assert len(model.data["session_log"]) == 20
+    model.start_session("Sat")  # the name is free again
+
+
+def test_sessions_open_more_than_a_day_end_at_midnight(model, clock):  # BR-SES-09, AT-11
+    model.start_session("Old")
+    clock.advance(1)
+    model.start_session("New")
+    clock.t += timedelta(minutes=1)
+    assert [r["name"] for r in model.end_stale_sessions()] == ["Old"]
+    assert [s["name"] for s in model.open_sessions()] == ["New"]
+
+
+def test_removing_a_job_takes_it_out_of_its_session(model):  # BR-SES-06, AT-12
+    model.add_job("Vacuum", 7)
+    s = model.start_session("Sat", jobs=["Vacuum"])
+    model.set_session_job("Vacuum")
+    model.remove_job("Vacuum")
+    assert s["job_ids"] == [] and s["ticks"] == {}
+
+
+def test_add_and_remove_from_session(model):  # BR-SES-03
+    model.add_job("Vacuum", 7)
+    model.add_job("Dust", 7)
+    model.start_session("Sat")
+    model.add_to_session(["Vacuum", "Dust"])
+    model.set_session_job("Dust")
+    model.remove_from_session("Dust")
+    s = model.find_session("Sat")
+    assert len(s["job_ids"]) == 1 and s["ticks"] == {}
+    assert model.find_job("Dust")["last_done"]  # it stays done
+    with pytest.raises(m.HouseholdError, match="isn't in a session"):
+        model.remove_from_session("Dust")
+    with pytest.raises(m.HouseholdError, match="isn't in a session. Add it"):
+        model.set_session_job("Dust")
+
+
+def test_pick_groups_order(model, clock):  # BR-SES-02
+    model.add_job("Done", 30, area_id="a")
+    model.complete_job("Done")
+    model.add_job("Idle", kind="adhoc", raised=False, area_id="a")
+    model.add_job("Due", 7, area_id="a")
+    model.add_job("Needed", kind="adhoc", area_id="a")
+    model.add_job("Gone", kind="once", area_id="a")
+    model.complete_job("Gone")
+    groups = model.job_groups(["a"], picking=True)
+    names = [model.find_job(i)["name"] for i in groups[0]["job_ids"]]
+    assert names == ["Due", "Needed", "Idle", "Done"]
