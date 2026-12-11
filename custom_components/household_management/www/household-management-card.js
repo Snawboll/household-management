@@ -32,7 +32,7 @@ const daysSince = (iso) => (iso ? Math.max(0, Math.floor((Date.now() - new Date(
 const lastDone = (t) => (t.last_done ? `Last done ${ago(t.days_since_done ?? daysSince(t.last_done))}` : "Never done");
 // A note shown under a name: first line only, the full note is in the edit sheet.
 const noteLine = (n) => (n ? `<div class="note">📝 ${esc(String(n).split("\n")[0])}</div>` : "");
-// BR-ADHOC-02: how long ago an ad hoc job was raised, always in days.
+// BR-ADHOC-04: how long ago an ad hoc job was raised, always in days.
 const raisedText = (d) => (d === null || d === undefined ? "Needed" : d <= 0 ? "Raised today" : d === 1 ? "Raised yesterday" : `Raised ${d} days ago`);
 // BR-TIME-01: an estimate, e.g. ~20 min, ~1 h 30 min.
 const estText = (m) => (!m ? "" : m < 60 ? `~${m} min` : `~${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`);
@@ -282,7 +282,7 @@ class HouseholdManagementCard extends HTMLElement {
   }
 
   _roomView() {
-    // BR-UI-03: by room (area name order), "No room" last. The order inside each room
+    // BR-JOB-05: by room (area name order), "No room" last. The order inside each room
     // comes from the integration: due, needed, soon, the rest, then idle ad hoc jobs.
     const d = this._data;
     const byId = new Map(d.jobs.map((j) => [j.id, j]));

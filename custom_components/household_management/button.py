@@ -1,5 +1,5 @@
-"""Each job's Done button (BR-JOB-02, BR-ADHOC-03). There's deliberately no per-job
-raise button: raising is on the card (BR-UI-04)."""
+"""Each job's Done button (BR-JOB-02, BR-ADHOC-02). There's deliberately no per-job
+raise button: raising is on the card for now (spec section 6.1)."""
 
 from __future__ import annotations
 

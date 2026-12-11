@@ -23,7 +23,7 @@ async def async_setup_entry(
 
 
 class JobSensor(JobEntity, SensorEntity):
-    """BR-JOB-03 / BR-ADHOC-02: due / soon / done for a recurring job, needed / idle for
+    """BR-JOB-03: due / soon / done for a recurring job, needed / idle for
     an ad hoc one, with when it's next due (recurring only) and who did it last."""
 
     _attr_name = None  # the device's name: the job

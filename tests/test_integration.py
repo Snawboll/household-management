@@ -277,7 +277,7 @@ async def test_adhoc_jobs_through_actions(hass, entry, rooms, people):  # BR-ADH
     assert state.state == "done" and state.attributes["days_until_due"] == 7 and state.attributes["estimate_minutes"] is None
 
 
-async def test_websocket_groups_jobs_by_room(hass, entry, rooms, hass_ws_client):  # BR-UI-03
+async def test_websocket_groups_jobs_by_room(hass, entry, rooms, hass_ws_client):  # BR-JOB-05
     await call(hass, "add_job", name="Gutters", every_days=90)
     await call(hass, "add_job", name="Clean the windows", kind="adhoc", room="Lounge")
     await call(hass, "add_job", name="Wipe the benches", every_days=1, room="Kitchen")
@@ -288,3 +288,12 @@ async def test_websocket_groups_jobs_by_room(hass, entry, rooms, hass_ws_client)
     names = {j["id"]: j["name"] for j in event["jobs"]}
     assert [(g["room"], [names[i] for i in g["job_ids"]]) for g in event["job_groups"]] == [
         ("Kitchen", ["Wipe the benches"]), ("Lounge", ["Clean the windows"]), (None, ["Gutters"])]
+
+
+async def test_deleting_an_area_moves_its_jobs_to_no_room(hass, entry, rooms):  # spec 5.7
+    await call(hass, "add_job", name="Wipe the benches", every_days=1, room="Kitchen")
+    await hass.async_block_till_done()
+    ar.async_get(hass).async_delete(rooms["Kitchen"])
+    await hass.async_block_till_done()
+    job = entry.runtime_data.model.find_job("Wipe the benches")
+    assert job["area_id"] is None and hass.states.get("sensor.wipe_the_benches").attributes["room"] is None

@@ -29,7 +29,7 @@ def snapshot(manager) -> dict[str, Any]:
     ]
     del snap["room_lists"]
     ids = [a["area_id"] for a in manager.areas()]
-    # BR-UI-03: jobs by room, in area name order, "No room" last.
+    # BR-JOB-05: jobs by room, in area name order, "No room" last.
     snap["job_groups"] = [{**g, "room": names.get(g["area_id"])} for g in manager.model.job_groups(ids)]
     nxt = manager.model.next_room(ids)
     return {

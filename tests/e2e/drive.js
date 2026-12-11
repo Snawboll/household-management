@@ -45,7 +45,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   };
   const row = (name) => card.locator(".row", { hasText: name });
 
-  // Jobs are grouped by room by default, in area name order, "No room" last (BR-UI-03).
+  // Jobs are grouped by room by default, in area name order, "No room" last (BR-JOB-05).
   await expect(/By room/, "loaded");
   await expect(/No room/, "no-room group");
   const heads = await card.evaluate((el) => [...el.shadowRoot.querySelectorAll("#body .ghead")].map((h) => h.firstChild.textContent.trim()));
@@ -81,7 +81,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await expect(/📝 Lift the cushions out first/, "job note shown");
   await expect(/Fortnightly · ~15 min/, "estimate shown");
 
-  // An ad hoc job: no schedule, raised when it's added (BR-ADHOC-01).
+  // An ad hoc job: no schedule, raised when it's added (BR-ADHOC-01, BR-ADHOC-03).
   await click("[data-action=new-job]");
   await card.locator("#f-name").fill("Clean the windows");
   await click("#f-kind [data-kind=adhoc]");

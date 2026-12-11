@@ -156,7 +156,7 @@
     },
     "raise_job": {
       "name": "Raise job",
-      "description": "Mark an ad hoc job as needed now. Raising one that's already needed keeps the time it was first raised.",
+      "description": "Mark an ad hoc job as needed now. Raising one that's already needed moves its raised time to now.",
       "fields": {
         "job": {
           "name": "Job",
