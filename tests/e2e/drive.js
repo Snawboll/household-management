@@ -103,71 +103,59 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await expect(/Raised today · Ad hoc/, "raised again");
   if (await row("Clean the windows").locator("[data-action=raise]").count()) throw new Error("raise control still shown on a raised job");
 
-  // Rooms: plan the Lounge by picking from its list.
-  await expect(/Plan the Bathroom/, "suggests a room");
-  await card.locator("select[data-change=pick-room]").selectOption({ label: "Lounge" });
-  await expect(/Planning/, "planning");
-  await expect(/has no tasks yet/, "empty list");
-  await click("[data-action=start]");
-  await expect(/No tasks selected/, "start needs a task picked");
-  await shot("2b-start-needs-a-task");
-  for (const t of ["Wipe the skirting boards", "Wash the cushion covers", "Dust the shelves"]) {
-    await card.locator("#task-name").fill(t);
-    await card.locator("#task-name").press("Enter");
-    await expect(new RegExp(t), "task added");
-  }
-  await expect(/Planning · 3 picked/, "all three picked");
-  if (/No tasks selected/.test(await text())) throw new Error("error still shown after picking");
-  if (await card.locator("#body #task-name").inputValue()) throw new Error("add box not cleared after adding");
-  await card.locator(".row", { hasText: "Dust the shelves" }).locator("[data-action=pick]").click();
-  await expect(/Planning · 2 picked/, "one unpicked");
-  await shot("3-room-planning");
-  await click("[data-action=start]");
-  await expect(/Started today/, "started, no deadline");
-  await expect(/0\/2/, "progress");
-  // New ideas wait for next time; the project doesn't change.
-  await card.locator("#task-name").fill("Clean the windows");
-  await card.locator("#task-name").press("Enter");
-  await expect(/Saved for the Lounge's next turn/, "saved for next time");
-  if (await card.locator("#body #task-name").inputValue()) throw new Error("add box not cleared after saving for next time");
-  await expect(/0\/2/, "still two");
-  // Reword a task under way; it can't be deleted while it's part of the project.
-  await card.locator(".room .main", { hasText: "Wash the cushion covers" }).click();
-  await expect(/Edit task/, "task sheet");
-  if (await card.locator("#dlg [data-action=delete-task]").count()) throw new Error("delete offered for a locked task");
-  await card.locator("#t-name").fill("Wash the couch cushion covers");
-  await card.locator("#t-note").fill("Cold wash, then air dry\nZips closed");
-  await click("#dlg [data-action=save-task]");
-  await expect(/Wash the couch cushion covers/, "renamed");
-  await expect(/📝 Cold wash, then air dry/, "note shown under the task");
-  await card.locator(".room .tick").first().click();
-  await expect(/1\/2/, "ticked");
-  await shot("4-room-active");
-  // Finishing asks first.
-  await click("[data-action=finish]");
-  await expect(/Finish the Lounge\?/, "confirm sheet");
-  await expect(/clocks restart/, "done list");
-  await expect(/Not done/, "not-done list");
-  await shot("5-finish-confirm");
-  await click("#dlg [data-action=close]");
-  await expect(/1\/2/, "still on the Lounge after 'Not yet'");
-  await click("[data-action=finish]");
-  await click("#dlg [data-action=finish-confirm]");
-  await expect(/Lounge finished/, "finished");
-  await expect(/Planning/, "moved on");
-  // Another room's list can be added to any time.
-  await card.locator(".row", { hasText: "Kitchen" }).locator("[data-action=room-sheet]").click();
-  await expect(/Never had a room project/, "room sheet");
-  await card.locator("#dlg #task-name").fill("Clean the oven");
-  await card.locator("#dlg #task-name").press("Enter");
-  await expect(/Added to the Kitchen/, "added to another room");
-  await shot("6-room-sheet");
-  await click("#dlg [data-action=close]");
-  await click("[data-action=toggle-past]");
-  await expect(/1 done · 1 not done/, "past room listed");
-  await click("[data-action=past-room]");
-  await expect(/✗ Wash the couch cushion covers/, "not done shown");
-  await shot("7-past-room");
+  // ------------------------------------------------ 0.9.0: stages and materials (BR-STAGE, BR-MAT)
+  await click("[data-action=new-job]");
+  await card.locator("#f-name").fill("Do the washing");
+  await card.locator("#f-every").selectOption("1");
+  await card.locator("#f-room").selectOption({ label: "Bathroom" });
+  await card.locator("#f-mat").fill("Detergent, Pegs");
+  await card.locator("#f-stages").fill("Fill\nPut on\nEmpty");
+  await shot("3-new-staged-job");
+  await click("#dlg [data-action=save-job]");
+  await expect(/Fill \(1 of 3\)/, "first stage shown");
+  await expect(/🧺 Detergent, Pegs/, "materials shown");
+  await row("Do the washing").locator("[data-action=done]").click();
+  await expect(/✓ Fill · next: Put on/, "stage toast");
+  await expect(/Put on \(2 of 3\)/, "second stage");
+  await shot("4-staged-job");
+
+  // Skip and snooze, and a heads-up lead time (BR-SKIP, BR-DUE).
+  await row("Clear the gutters").locator(".main").click();
+  await expect(/Skip this time/, "skip offered for a recurring job");
+  await card.locator("#f-lead").fill("7");
+  await click("#dlg [data-action=save-job]");
+  await expect(/Saved/, "lead time saved");
+  await row("Clear the gutters").locator(".main").click();
+  await shot("5-edit-with-skip-and-snooze");
+  await click("#dlg [data-action=snooze]");
+  await expect(/Snoozed Clear the gutters · next/, "snoozed");
+  await row("Wipe out the fridge").locator(".main").click();
+  await click("#dlg [data-action=skip]");
+  await expect(/Skipped Wipe out the fridge · next/, "skipped");
+  await row("Clean the windows").locator(".main").click();
+  if (await card.locator("#dlg [data-action=skip]").count()) throw new Error("skip offered for an ad hoc job");
+  await click("#dlg [data-action=delete-job]"); // first tap only asks
+  await click("#dlg [data-action=save-job]");
+
+  // The filter bar (BR-UI-05): narrows both views, remembered per browser.
+  const shown = (name) => row(name).count();
+  if (await card.locator("select[data-key=room]").count()) throw new Error("filter fields shown before asked for");
+  await click("[data-action=filter-toggle]");
+  await card.locator("select[data-key=room]").selectOption({ label: "Lounge" });
+  await expect(/Vacuum the couch/, "lounge job shown");
+  if (await shown("Change the sheets")) throw new Error("room filter let another room's job through");
+  await card.locator("select[data-key=kind]").selectOption("adhoc");
+  if (await shown("Vacuum the couch")) throw new Error("kind filter let a recurring job through");
+  if (!(await shown("Clean the windows"))) throw new Error("kind filter hid the ad hoc job");
+  await shot("6-filtered");
+  await card.locator("select[data-key=status]").selectOption("done");
+  await expect(/No jobs match the filter/, "nothing matches");
+  await click("[data-action=filter-clear]");
+  if (!(await shown("Change the sheets"))) throw new Error("clear didn't show everything again");
+  await card.locator("select[data-key=label]").selectOption({ label: "Weekly" });
+  if (!(await shown("Wipe out the fridge")) || (await shown("Change the sheets"))) throw new Error("label filter wrong");
+  await card.locator("select[data-key=owner]").selectOption("__none");
+  if (!(await shown("Wipe out the fridge"))) throw new Error("nobody filter hid an unowned job");
 
   // ------------------------------------------------ 0.6.0: sessions (BR-SES)
   const mount = (config) => page.evaluate(async ([b, t, c]) => {
@@ -177,6 +165,10 @@ const [base, token, out, cardJs] = process.argv.slice(2);
     el.hass = await window.makeHass(b, t);
     document.body.appendChild(el);
   }, [base, token, config]);
+  await mount({});
+  await expect(/By room/, "remounted");
+  if ((await card.locator("select[data-key=label]").inputValue()) === "") throw new Error("filter not remembered");
+  await click("[data-action=filter-clear]");
   await mount({ show: "session" });
   await expect(/No sessions open/, "no sessions");
   await click("#body [data-action=new-session]");
@@ -217,13 +209,13 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await shot("11-session-ended");
 
   // ------------------------------------------------ 0.6.0: one person's jobs, once-off jobs
-  await mount({ owner: "person.kelsie", show: "regular" });
-  await expect(/Kelsie's jobs/, "owner title");
-  await expect(/Change the sheets/, "Kelsie's job shown");
+  await mount({ owner: "person.alex", show: "regular" });
+  await expect(/Alex's jobs/, "owner title");
+  await expect(/Change the sheets/, "Alex's job shown");
   if (/Clean the shower screen/.test(await text())) throw new Error("someone else's job shown");
   if (/Clear the gutters/.test(await text())) throw new Error("unowned job shown without include_unowned");
   await click("[data-action=new-job]");
-  if ((await card.locator("#f-owner").inputValue()) !== "person.kelsie") throw new Error("new job not preset to Kelsie");
+  if ((await card.locator("#f-owner").inputValue()) !== "person.alex") throw new Error("new job not preset to Alex");
   await card.locator("#f-name").fill("Fix the gate");
   await click("#f-kind [data-kind=once]");
   if (await card.locator("#f-often").isVisible()) throw new Error("how often shown for a once-off job");
@@ -232,8 +224,27 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await expect(/Added today · Once-off/, "once-off added");
   await row("Fix the gate").locator("[data-action=done]").click();
   await expect(/Done today · goes in 7 days/, "once-off done");
-  await shot("12-kelsies-jobs");
-  await mount({ owner: "person.kelsie", include_unowned: true, show: "regular" });
+  await shot("12-one-persons-jobs");
+  if (await card.locator("select[data-key=owner]").count()) throw new Error("person filter shown on one person's tab");
+
+  // ------------------------------------------------ 0.9.0: room sessions (BR-SES-12..17)
+  await mount({ show: "rooms" });
+  await expect(/No room sessions/, "no room sessions");
+  await click("#body [data-action=new-session]");
+  await expect(/New room session/, "room session sheet");
+  if ((await card.locator("#s-room").inputValue()) === "") throw new Error("room not preset");
+  await card.locator("#s-room").selectOption({ label: "Lounge" });
+  await click("#dlg [data-action=session-save]");
+  await expect(/Stays open/, "room session shown");
+  await card.locator("#task-name").fill("Hang the mirror");
+  await card.locator("#task-name").press("Enter");
+  await expect(/Hang the mirror/, "typed task added");
+  await card.locator(".session .row", { hasText: "Hang the mirror" }).locator("[data-action=session-tick]").click();
+  await expect(/1\/1/, "ticked");
+  await shot("13-room-session");
+  await click("[data-action=session-end]");
+  await expect(/Tap again to end/, "ending a room session asks first");
+  await mount({ owner: "person.alex", include_unowned: true, show: "regular" });
   await expect(/Clear the gutters/, "unowned included");
 
   console.log(JSON.stringify({ ok: true, errors }));

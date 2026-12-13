@@ -9,7 +9,7 @@
         "name": "Change the sheets",
         "every_days": 7,
         "area_id": "main_bedroom",
-        "owner": "person.kelsie",
+        "owner": "person.alex",
         "created": "2026-12-01T19:30:00+11:00",
         "last_done": "2026-11-23T19:30:00+11:00",
         "last_done_by": null,
@@ -23,7 +23,7 @@
         "owner": null,
         "created": "2026-12-01T19:30:00+11:00",
         "last_done": "2026-12-01T19:30:00+11:00",
-        "last_done_by": "person.elijah",
+        "last_done_by": "person.sam",
         "note": ""
       },
       {
@@ -31,7 +31,7 @@
         "name": "Clean the shower screen",
         "every_days": 14,
         "area_id": "bathroom",
-        "owner": "person.elijah",
+        "owner": "person.sam",
         "created": "2026-12-01T19:30:00+11:00",
         "last_done": "2026-11-28T19:30:00+11:00",
         "last_done_by": null,
@@ -75,7 +75,7 @@
         "name": "Wipe the skirting boards",
         "created": "2026-12-01T19:30:00+11:00",
         "last_done": "2026-12-01T19:30:00+11:00",
-        "last_done_by": "person.elijah",
+        "last_done_by": "person.sam",
         "times_done": 1,
         "note": ""
       },
@@ -109,11 +109,11 @@
         "area_id": "lounge",
         "started": "2026-12-01T19:30:00+11:00",
         "finished": "2026-12-01T19:30:00+11:00",
-        "finished_by": "person.elijah",
+        "finished_by": "person.sam",
         "done": [
           {
             "name": "Wipe the skirting boards",
-            "by": "person.elijah"
+            "by": "person.sam"
           }
         ],
         "not_done": [

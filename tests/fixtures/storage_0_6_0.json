@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "minor_version": 2,
+  "key": "household_management.01M9KA0APKBJH3XTER3E78C60",
+  "data": {
+    "jobs": [
+      {
+        "id": "848ceb1bce29",
+        "name": "Change the sheets",
+        "kind": "recurring",
+        "every_days": 7,
+        "area_id": "main_bedroom",
+        "owner": "person.alex",
+        "created": "2026-12-10T09:00:00+11:00",
+        "last_done": "2026-12-04T09:00:00+11:00",
+        "last_done_by": null,
+        "note": "Spare set in the linen cupboard",
+        "estimate_minutes": null,
+        "durations": [],
+        "timer": null,
+        "raised": null
+      },
+      {
+        "id": "367adb36d19c",
+        "name": "Clean the windows",
+        "kind": "adhoc",
+        "every_days": null,
+        "area_id": "lounge",
+        "owner": null,
+        "created": "2026-12-10T09:00:00+11:00",
+        "last_done": "2026-12-10T09:30:00+11:00",
+        "last_done_by": "person.sam",
+        "note": "",
+        "estimate_minutes": 45,
+        "durations": [
+          {
+            "at": "2026-12-10T09:30:00+11:00",
+            "minutes": 40,
+            "by": "person.sam"
+          }
+        ],
+        "timer": null,
+        "raised": null
+      },
+      {
+        "id": "2ae82b2beb2c",
+        "name": "Fix the gate",
+        "kind": "once",
+        "every_days": null,
+        "area_id": null,
+        "owner": "person.sam",
+        "created": "2026-12-10T09:00:00+11:00",
+        "last_done": null,
+        "last_done_by": null,
+        "note": "",
+        "estimate_minutes": null,
+        "durations": [],
+        "timer": null,
+        "raised": "2026-12-10T09:00:00+11:00"
+      }
+    ],
+    "project": {
+      "id": "ddc3382790d6",
+      "area_id": "main_bedroom",
+      "state": "planning",
+      "created": "2026-12-10T09:00:00+11:00",
+      "started": null,
+      "task_ids": [
+        "ed700123fbfc"
+      ],
+      "ticks": {}
+    },
+    "room_tasks": [
+      {
+        "id": "7d68a738d179",
+        "area_id": "kitchen",
+        "name": "Clean the oven",
+        "created": "2026-12-10T09:00:00+11:00",
+        "last_done": null,
+        "last_done_by": null,
+        "times_done": 0,
+        "note": "Kit under the sink"
+      },
+      {
+        "id": "ed700123fbfc",
+        "area_id": "main_bedroom",
+        "name": "Sort the wardrobe",
+        "created": "2026-12-10T09:00:00+11:00",
+        "last_done": null,
+        "last_done_by": null,
+        "times_done": 0,
+        "note": ""
+      },
+      {
+        "id": "456b621b63f7",
+        "area_id": "main_bedroom",
+        "name": "Wash the curtains",
+        "created": "2026-12-10T09:00:00+11:00",
+        "last_done": null,
+        "last_done_by": null,
+        "times_done": 0,
+        "note": ""
+      }
+    ],
+    "room_history": {},
+    "room_log": [],
+    "sessions": {
+      "ea96c8bfaf18": {
+        "id": "ea96c8bfaf18",
+        "name": "Saturday",
+        "started": "2026-12-10T09:00:00+11:00",
+        "started_by": "person.alex",
+        "available_minutes": 60,
+        "job_ids": [
+          "367adb36d19c"
+        ],
+        "ticks": {
+          "367adb36d19c": {
+            "at": "2026-12-10T09:30:00+11:00",
+            "by": "person.sam",
+            "minutes": 40,
+            "undo": {
+              "last_done": null,
+              "last_done_by": null,
+              "raised": "2026-12-10T09:00:00+11:00"
+            }
+          }
+        },
+        "ended": null
+      }
+    },
+    "session_log": []
+  }
+}

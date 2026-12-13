@@ -1,5 +1,6 @@
-"""Each job's Done button (BR-JOB-02, BR-ADHOC-02). There's deliberately no per-job
-raise button: raising is on the card for now (spec section 6.1)."""
+"""Each job's Done button (BR-JOB-02, BR-ADHOC-02). On a job with stages it ticks the
+current stage (BR-STAGE-05). There's deliberately no per-job raise button: raising is
+on the card for now (spec section 6.1)."""
 
 from __future__ import annotations
 
@@ -29,4 +30,4 @@ class JobDoneButton(JobEntity, ButtonEntity):
     async def async_press(self) -> None:
         user_id = self._context.user_id if self._context else None
         by = person_for_user(self.hass, user_id)
-        self.manager.run(lambda m: m.complete_job(self.job_id, by))
+        self.manager.run(lambda m: m.complete_stage(self.job_id, by))

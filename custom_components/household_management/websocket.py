@@ -1,4 +1,4 @@
-"""Websocket API for the card: a live snapshot of jobs, sessions and the room project."""
+"""Websocket API for the card: a live snapshot of jobs and sessions."""
 
 from __future__ import annotations
 
@@ -15,35 +15,39 @@ from .people import people
 
 def snapshot(manager) -> dict[str, Any]:
     snap = manager.model.snapshot()
-    names = {a["area_id"]: a["name"] for a in manager.areas()}
-    for job in snap["jobs"]:
+    areas = manager.areas()
+    names = {a["area_id"]: a["name"] for a in areas}
+    label_names = manager.label_names()
+    used: set[str] = set()
+
+    def place(job: dict[str, Any]) -> None:
         job["room"] = names.get(job.get("area_id"))
-    if snap["project"]:
-        snap["project"]["room"] = names.get(snap["project"]["area_id"])
-    for record in snap["room_log"]:
-        record["room"] = names.get(record["area_id"])
-    history = snap["room_history"]
-    snap["rooms"] = [
-        {**a, "tasks": snap["room_lists"].get(a["area_id"], []), "last_project": history.get(a["area_id"])}
-        for a in manager.areas()
-    ]
-    del snap["room_lists"]
-    ids = [a["area_id"] for a in manager.areas()]
+        job["labels"] = manager.job_labels(job["id"])
+        used.update(job["labels"])
+
+    for job in snap["jobs"]:
+        place(job)
+    for session in snap["sessions"]:
+        session["room"] = names.get(session.get("area_id"))
+        for job in session["jobs"]:
+            place(job)
+    for record in snap["session_log"]:
+        record["room"] = names.get(record.get("area_id"))
+    ids = [a["area_id"] for a in areas]
     # BR-JOB-05: jobs by room, in area name order, "No room" last.
     snap["job_groups"] = [{**g, "room": names.get(g["area_id"])} for g in manager.model.job_groups(ids)]
     # BR-SES-02: the session picker's order.
     snap["pick_groups"] = [
         {**g, "room": names.get(g["area_id"])} for g in manager.model.job_groups(ids, picking=True)
     ]
-    for session in snap["sessions"]:
-        for job in session["jobs"]:
-            job["room"] = names.get(job.get("area_id"))
-    nxt = manager.model.next_room(ids)
     return {
         "name": manager.name,
         **snap,
-        "areas": manager.areas(),
-        "next_room": {"area_id": nxt, "room": names.get(nxt)} if nxt else None,
+        "areas": areas,
+        # Labels on any job, for the card's filter (BR-UI-05).
+        "labels": sorted(
+            ({"label_id": i, "name": label_names.get(i, i)} for i in used), key=lambda x: x["name"].casefold()
+        ),
         "people": people(manager.hass),
     }
 

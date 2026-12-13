@@ -7,7 +7,13 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+    label_registry as lr,
+)
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store
@@ -27,6 +33,8 @@ class HouseholdStore(Store[dict[str, Any]]):
 
     Minor version 1 (0.1.0 to 0.4.0) becomes 2 (0.5.0) by filling the new fields:
     every existing job is recurring, with no estimate, durations, timer or raised.
+    Minor version 3 (0.9.0) adds stages, materials, lead time and due override to
+    every job, and turns room projects into jobs and a sticky session (NFR-04).
     """
 
     async def _async_migrate_func(
@@ -36,7 +44,11 @@ class HouseholdStore(Store[dict[str, Any]]):
             raise NotImplementedError
         data = default_data()
         data.update(old_data or {})
-        return normalise(data)
+        return normalise(data, _area_names(self.hass))
+
+
+def _area_names(hass: HomeAssistant) -> dict[str, str]:
+    return {a.id: a.name for a in ar.async_get(hass).async_list_areas()}
 
 
 class HouseholdManager:
@@ -65,7 +77,7 @@ class HouseholdManager:
         data = default_data()
         if stored:
             data.update(stored)
-        self.model.data = normalise(data)
+        self.model.data = normalise(data, _area_names(self.hass))
 
     @callback
     def async_start(self) -> None:
@@ -76,6 +88,11 @@ class HouseholdManager:
         self._unsubs.append(
             self.hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, self._device_updated)
         )
+        self._unsubs.append(
+            self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._entity_updated)
+        )
+        # BR-DUE-04: a "coming due" missed while Home Assistant was down fires now.
+        self.run(lambda m: m.check_coming_due())
 
     @callback
     def async_stop(self) -> None:
@@ -93,7 +110,14 @@ class HouseholdManager:
 
     @callback
     def _fire(self, event: str, payload: dict[str, Any]) -> None:
-        self.hass.bus.async_fire(f"{DOMAIN}_{event}", {"entry_id": self.entry_id, **payload})
+        """Every job event carries the job's labels (BR-LABEL-02), and anything with a
+        room carries its name too."""
+        extra: dict[str, Any] = {}
+        if "job_id" in payload:
+            extra["labels"] = self.job_labels(payload["job_id"])
+        if "area_id" in payload:
+            extra["room"] = self.area_name(payload["area_id"])
+        self.hass.bus.async_fire(f"{DOMAIN}_{event}", {"entry_id": self.entry_id, **payload, **extra})
 
     @callback
     def async_add_listener(self, update: Callable[[], None]) -> Callable[[], None]:
@@ -114,22 +138,28 @@ class HouseholdManager:
     @callback
     def _midnight(self, _now: Any) -> None:
         """Due / soon / done depend on the date. Sessions open over a day end (BR-SES-09),
-        and once-off jobs done a week ago go (BR-ONCE-03)."""
+        once-off jobs done a week ago go (BR-ONCE-03), and jobs come due (BR-DUE-04,
+        checked by run)."""
         self.run(lambda m: (m.end_stale_sessions(), m.tidy_once_jobs()))
 
     # ----------------------------------------------------------- changes
 
     @callback
-    def run(self, func: Callable[[HouseholdModel], T]) -> T:
-        """Apply one change atomically (no awaits), then save, sync devices and notify."""
+    def run(self, func: Callable[[HouseholdModel], T], then: Callable[[T], None] | None = None) -> T:
+        """Apply one change atomically (no awaits), then save, sync devices and notify.
+        then runs on the result once devices exist (e.g. to set labels), before coming-due
+        is checked, so the events carry them."""
         before = {j["id"] for j in self.model.jobs}
         sessions_before = set(self.model.sessions)
         try:
             result = func(self.model)
         except HouseholdError as err:
             raise ServiceValidationError(str(err)) from err
-        self._store.async_delay_save(lambda: self.model.data, 1)
         self._sync_devices(before)
+        if then is not None:
+            then(result)
+        self.model.check_coming_due()  # BR-DUE-04: whenever a job is saved
+        self._store.async_delay_save(lambda: self.model.data, 1)
         self._sync_sessions(sessions_before)
         self._notify()
         return result
@@ -185,6 +215,8 @@ class HouseholdManager:
             if device:
                 dev_reg.async_remove_device(device.id)
         for job_id in now - before:
+            # The device first, so its area and labels can be set straight away.
+            self.ensure_job_device(job_id)
             async_dispatcher_send(self.hass, SIGNAL_JOB_ADDED.format(self.entry_id), job_id)
         self.apply_areas()
 
@@ -197,9 +229,91 @@ class HouseholdManager:
                 dev_reg.async_update_device(device.id, area_id=job.get("area_id"))
 
     @callback
+    def ensure_job_device(self, job_id: str) -> dr.DeviceEntry | None:
+        job = self.model.find_job(job_id)
+        if job is None:
+            return None
+        return dr.async_get(self.hass).async_get_or_create(
+            config_entry_id=self.entry_id,
+            identifiers={self.job_device_identifier(job_id)},
+            name=job["name"],
+            model="Household job",
+            entry_type=dr.DeviceEntryType.SERVICE,
+            via_device_id=self.device_id,
+        )
+
+    # ----------------------------------------------------------- labels (BR-LABEL)
+
+    @callback
+    def job_labels(self, job_id: str) -> list[str]:
+        """BR-LABEL-01: a job's labels are the HA labels on its device and its sensor."""
+        labels: set[str] = set()
+        device = dr.async_get(self.hass).async_get_device_by_identifier(
+            self.job_device_identifier(job_id), self.entry_id
+        )
+        if device:
+            labels |= device.labels
+        ent_reg = er.async_get(self.hass)
+        if entity_id := ent_reg.async_get_entity_id("sensor", DOMAIN, f"{self.entry_id}_job_{job_id}_status"):
+            if entry := ent_reg.async_get(entity_id):
+                labels |= entry.labels
+        return sorted(labels)
+
+    @callback
+    def label_id(self, value: str, *, create: bool = False) -> str | None:
+        """A label by id or name (case-insensitive); with create, a new one if none."""
+        reg = lr.async_get(self.hass)
+        label = reg.async_get_label(value) or reg.async_get_label_by_name(value)
+        if label is None and create:
+            label = reg.async_create(value.strip())
+        return label.label_id if label else None
+
+    @callback
+    def label_names(self) -> dict[str, str]:
+        return {lab.label_id: lab.name for lab in lr.async_get(self.hass).async_list_labels()}
+
+    @callback
+    def set_job_labels(self, job_id: str, labels: list[str] | str | None) -> None:
+        """Set the labels on a job's device, making any that don't exist yet. Labels on
+        its sensor entity are left alone."""
+        try:
+            names = HouseholdModel._items(labels, "labels")
+        except HouseholdError as err:
+            raise ServiceValidationError(str(err)) from err
+        ids = {self.label_id(name, create=True) for name in names}
+        device = self.ensure_job_device(job_id)
+        if device is not None and device.labels != ids:
+            dr.async_get(self.hass).async_update_device(device.id, labels=ids)
+
+    @callback
+    def jobs_with_label(self, value: str) -> list[str]:
+        """BR-LABEL-03: the ids of every job with this label; refused if there are none."""
+        label = self.label_id(value)
+        if label is None:
+            raise ServiceValidationError(f"There's no label called '{value}'")
+        ids = [j["id"] for j in self.model.jobs if label in self.job_labels(j["id"])]
+        if not ids:
+            raise ServiceValidationError(f"No job has the label '{value}'")
+        return ids
+
+    @callback
+    def _entity_updated(self, event: Event) -> None:
+        """A label added to or taken off a job's sensor: show it."""
+        if event.data.get("action") == "update" and "labels" in event.data.get("changes", {}):
+            entry = er.async_get(self.hass).async_get(event.data["entity_id"])
+            if entry and entry.config_entry_id == self.entry_id:
+                self._notify()
+
+    @callback
     def _device_updated(self, event: Event) -> None:
-        """A job's device moved to another area in HA: that's its new room."""
-        if event.data.get("action") != "update" or "area_id" not in event.data.get("changes", {}):
+        """A job's device moved to another area in HA: that's its new room. Labels
+        changed: show them."""
+        changes = event.data.get("changes", {})
+        if event.data.get("action") == "update" and "labels" in changes:
+            device = dr.async_get(self.hass).async_get(event.data["device_id"])
+            if device and self.entry_id in device.config_entries:
+                self._notify()
+        if event.data.get("action") != "update" or "area_id" not in changes:
             return
         device = dr.async_get(self.hass).async_get(event.data["device_id"])
         if device is None:
@@ -213,11 +327,35 @@ class HouseholdManager:
                 return
 
     @callback
-    def move_to_next_room(self) -> None:
-        """BR-ROOM-06: after a room is finished, plan the one done longest ago."""
-        nxt = self.model.next_room([a["area_id"] for a in self.areas()])
-        if nxt and self.model.project is None:
-            self.run(lambda model: model.set_room(nxt))
+    def remove_room_project_entities(self) -> None:
+        """0.9.0: room projects are gone (NFR-04). Their three entities go, and a repair
+        issue says so, naming any automations or scripts that used them."""
+        ent_reg = er.async_get(self.hass)
+        gone = []
+        for platform, key in (("sensor", "room_project"), ("select", "room"), ("todo", "room_project_list")):
+            if entity_id := ent_reg.async_get_entity_id(platform, DOMAIN, f"{self.entry_id}_{key}"):
+                gone.append(entity_id)
+                ent_reg.async_remove(entity_id)
+        if not gone:
+            return
+        users: set[str] = set()
+        try:
+            from homeassistant.components.automation import automations_with_entity
+            from homeassistant.components.script import scripts_with_entity
+
+            for entity_id in gone:
+                users.update(automations_with_entity(self.hass, entity_id))
+                users.update(scripts_with_entity(self.hass, entity_id))
+        except (ImportError, KeyError):  # automation or script not loaded
+            pass
+        ir.async_create_issue(
+            self.hass, DOMAIN, "room_projects_removed", is_fixable=False, is_persistent=True,
+            severity=ir.IssueSeverity.WARNING, translation_key="room_projects_removed",
+            translation_placeholders={
+                "entities": ", ".join(gone),
+                "used_by": ", ".join(sorted(users)) or "none found",
+            },
+        )
 
     @callback
     def areas(self) -> list[dict[str, Any]]:

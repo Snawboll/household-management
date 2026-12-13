@@ -1,4 +1,4 @@
-"""Household Management: regular household jobs, and a room-by-room project."""
+"""Household Management: household jobs, sessions to do them in, and hooks for automations."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from .manager import HouseholdManager
 from .services import async_setup_services
 from .websocket import async_setup_websocket
 
-PLATFORMS = [Platform.SENSOR, Platform.BUTTON, Platform.SELECT, Platform.TODO]
+PLATFORMS = [Platform.SENSOR, Platform.BUTTON, Platform.TODO]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -33,6 +33,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseholdConfigEntry) ->
     await manager.async_load()
     entry.runtime_data = manager
     manager.remove_orphan_session_entities()
+    manager.remove_room_project_entities()
     # The household's own device first: each job's device hangs off it.
     manager.device_id = dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id,
@@ -41,7 +42,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseholdConfigEntry) ->
         entry_type=dr.DeviceEntryType.SERVICE,
     ).id
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    manager.apply_areas()  # job devices exist now: put each in its room
+    manager.apply_areas()  # put each job device in its room
     manager.async_start()
     return True
 

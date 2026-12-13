@@ -1,9 +1,9 @@
 # Household Management: requirements
 
-**Status:** v0.6 (Dec 2026). v0.6: named session lists (step 2 of the Jobs system specification), once-off jobs, and the card's per-person filter. v0.5: ad hoc jobs, estimates and minutes taken, jobs grouped by room (step 1 of the Jobs system specification; named session lists, the timer and room projects per room follow in 0.6 to 0.8). Earlier: v0.2: finishing a room is confirmed, not-done tasks logged. v0.3: each room has a task list and a project picks from it; no deadline; the card can show jobs or rooms on their own. v0.4: notes on jobs and tasks; Start always says Start and explains when nothing is picked.
+**Status:** v0.9 (Dec 2026). v0.9: steps 3 to 5 of the Jobs system specification (0.7-draft.1) in one release: hooks for automations (labels, coming due, skip and snooze), stages and materials, sticky sessions in place of room projects, and a filter on the card. v0.6: named session lists (step 2 of the Jobs system specification), once-off jobs, and the card's per-person filter. v0.5: ad hoc jobs, estimates and minutes taken, jobs grouped by room (step 1 of the Jobs system specification; named session lists, the timer and room projects per room follow in 0.6 to 0.8). Earlier: v0.2: finishing a room is confirmed, not-done tasks logged. v0.3: each room has a task list and a project picks from it; no deadline; the card can show jobs or rooms on their own. v0.4: notes on jobs and tasks; Start always says Start and explains when nothing is picked.
 
 ## Jobs (BR-JOB)
-*(From 0.5 the IDs follow the Jobs system specification in the household wiki, Home Assistant › Jobs system specification, 0.5-draft.2.)*
+*(From 0.5 the IDs follow the Jobs system specification in the household wiki, Home Assistant › Jobs system specification; 0.9 follows 0.7-draft.1, taking its proposed defaults where it left a choice.)*
 
 | ID | Requirement |
 |---|---|
@@ -14,21 +14,21 @@
 | BR-JOB-05 | The list is grouped by room in area name order, with **No room** last. Within a room: due, then needed ad hoc jobs (oldest raised first), then soon, then the rest by next due date, then idle ad hoc jobs, then done once-off jobs. |
 | BR-JOB-06 | Marking a job done can record minutes taken (`minutes`, 1–1440). Each adds `{at, minutes, by}` to the job's durations; the last 10 are kept. (From 0.7.0 the timer fills this in too.) |
 | BR-JOB-07 | A job's kind can be changed. Recurring to ad hoc or once-off clears every_days (see BR-ONCE-04 for once-off). Ad hoc to recurring needs every_days, and the job is then due every_days after it was last done, or now if never done. A refused change changes nothing. |
-| BR-JOB-08 | Jobs in a room keep running while that room has a project: a project never pauses or hides them. |
+| BR-JOB-08 | Jobs in a room keep running while that room has a sticky session: it never pauses or hides them. |
 
-Each job has `sensor.<job>` (due, soon, done, needed or idle; attributes include kind, every_days, next_due, days_until_due, estimate_minutes, raised, last done, owner, room, note; every_days, next_due and days_until_due are null for ad hoc jobs) and `button.<job>_done`. From 0.6.0 the sensor also has `session` (the open session it's in, or null). Entity ids and unique ids are as in 0.4.0. Raising is on the card only for now; per-job raise buttons and timer switches are a later option (spec 6.1).
+Each job has `sensor.<job>` (due, soon, done, needed or idle; attributes include kind, every_days, next_due, days_until_due, estimate_minutes, raised, last done, owner, room, note; every_days, next_due and days_until_due are null for ad hoc jobs) and `button.<job>_done`. From 0.6.0 the sensor also has `session` (the open session it's in, or null); from 0.9.0 `labels`, `lead_days`, `due_override`, `materials`, `stages`, `stage_name`, `stage_number` and `stage_count`. Entity ids and unique ids are as in 0.4.0. Raising is on the card only for now; per-job raise buttons and timer switches are a later option (spec 6.1).
 
 ## Ad hoc jobs (BR-ADHOC)
 | ID | Requirement |
 |---|---|
 | BR-ADHOC-01 | An ad hoc job lives in its room's list with no due date, no interval and no countdown. |
-| BR-ADHOC-02 | It stays in the list after it's done. It can be **raised** (`raise_job`, ad hoc jobs only): status needed, raised set to now (raising again moves it to now). Marking it done clears raised and sets it idle. Done while not raised is allowed. |
+| BR-ADHOC-02 | It stays in the list after it's done. It can be **raised** (`raise_job`, ad hoc jobs only): status needed, raised set to now. Raising a job that's already raised does nothing (from 0.9.0, so an automation can raise it every time without resetting how long it's waited). Marking it done clears raised and sets it idle. Done while not raised is allowed. |
 | BR-ADHOC-03 | A new ad hoc job starts raised, unless added with `raised: false`. |
 | BR-ADHOC-04 | A raised job shows how long ago it was raised ("Raised 12 days ago"). Nothing happens automatically however long it waits. |
 | BR-ADHOC-05 | The owner field works as for recurring jobs. |
 
 ## Once-off jobs (BR-ONCE)
-Not in the Jobs system specification (0.5-draft.2); added in 0.6.0 at Elijah's request. To be folded into the spec.
+Added in 0.6.0; part of the Jobs system specification from 0.7-draft.1.
 
 | ID | Requirement |
 |---|---|
@@ -50,50 +50,84 @@ Step 2 of the Jobs system specification (section 5.4).
 | BR-SES-04 | Ticking a session's job marks it done (as `complete_job`, with minutes if given) and records the tick. Completing a job any other way while it's in an open session ticks it there too. |
 | BR-SES-05 | Unticking puts the job back as it was before (last done, by whom, raised) and drops that time taken, unless the job has been done again since; then that stands and only the tick goes. |
 | BR-SES-06 | Taking a job out of a session (or deleting it from the session's to-do list) leaves it done if it was ticked. Deleting a job takes it out of its session. |
-| BR-SES-07 | **End session** (no confirmation) closes it. Jobs not ticked go back to the list unchanged. Fires `household_management_session_ended` with session_id, name, available_minutes, done (name, minutes, by) and not_done. |
+| BR-SES-07 | **End session** (no confirmation, except a sticky session: BR-SES-16) closes it. Jobs not ticked go back to the list unchanged. Fires `household_management_session_ended` with session_id, name, available_minutes, done (name, minutes, by), not_done, and from 0.9.0 sticky, area_id and room. |
 | BR-SES-08 | The last 20 ended sessions are kept (name, started, ended, by whom, time available, done, not done). |
-| BR-SES-09 | A session open more than 24 hours ends at the next local midnight. |
+| BR-SES-09 | A session open more than 24 hours ends at the next local midnight, unless it's sticky. |
 | BR-SES-10 | Totals: planned_minutes is the sum of the estimates known, unknown_count how many have none, done_minutes the time taken by the jobs ticked (their estimate where no time was given), remaining_minutes the time available less planned (null with no limit). |
-| BR-SES-11 | The session's to-do list: ticking marks the job done, unticking undoes it (BR-SES-05), adding an item by a job's name puts that job in the session (a name that isn't a job is refused), deleting takes the job out. |
+| BR-SES-11 | The session's to-do list: ticking marks the job done, unticking undoes it (BR-SES-05), adding an item by a job's name puts that job in the session (a name that isn't a job is refused, except in a sticky session: BR-SES-14), deleting takes the job out. |
+| BR-SES-12 | A session can be **sticky** (`start_session` with `sticky: true` and `room`): it belongs to one room and stays open until someone ends it. |
+| BR-SES-13 | Its tasks are ordinary jobs; any job can be picked into it. |
+| BR-SES-14 | A name typed into a sticky session (card or to-do list) that isn't a job creates a once-off job with that name in the session's room, and puts it in the session. |
+| BR-SES-15 | One open sticky session per room; it counts toward the 10. Its name defaults to the room's name ("… 2" if taken). |
+| BR-SES-16 | Ending a sticky session on the card takes a second tap. |
+| BR-SES-17 | `session_ended` carries `sticky`, `area_id` and `room`. |
 
 ## Time (BR-TIME)
 | ID | Requirement |
 |---|---|
 | BR-TIME-01 | Any job (not room tasks) can have an estimate: whole minutes, 1–1440, or none. It shows on the card (e.g. "~20 min", "~1 h 30 min"). BR-TIME-02 to 07 (the timer and measured time) come in 0.7.0. |
 
-## Rooms (BR-ROOM)
-*(v0.3 owner reframe: a room's task list is like the shopping catalogue, and a room project is like a shop.)*
-
+## Stages (BR-STAGE)
 | ID | Requirement |
 |---|---|
-| BR-ROOM-01 | Each room (an HA area) has its own list of tidy-up tasks, kept for good. Each task remembers when it was last done, by whom, and how many times. |
-| BR-ROOM-02 | Tasks can be added to any room's list at any time, and reworded or deleted. A task in a project under way can be reworded but not deleted. Adding to the room of a project being planned picks the task too; adding to the room of a project under way saves it for the room's next turn. |
-| BR-ROOM-03 | A room project is planned for one room at a time: pick which of the room's tasks to do this time. Tasks show when they were last done, longest ago first. A project being planned can be moved to another room. |
-| BR-ROOM-04 | **Start** locks the project: no tasks can be picked, unpicked or removed, and it can't be swapped for another room until it's finished. There's no deadline; the card shows how long ago it started. |
-| BR-ROOM-05 | Tasks are ticked off as they're done. A room is finished only when someone confirms it, and the card shows what's done, what isn't, and the next room first. Finishing resets the clock (last done) on each task done; tasks not done keep theirs. Fires `household_management_room_finished`. |
-| BR-ROOM-06 | Tasks not ticked when a room is finished are recorded as **not done**. The last 50 finished projects are kept (room, dates, who finished it, done with who did each, not done) and shown under **Past rooms**. |
-| BR-ROOM-07 | After a room is finished, the next room is planned: the one finished longest ago (never-done rooms first, in name order). |
+| BR-STAGE-01 | Any job can have ordered stages: none, or 2 to 20 different names of up to 60 characters. |
+| BR-STAGE-02 | The job shows its current stage, "Put on (2 of 3)", on the card and in its sensor (`stage_name`, `stage_number`, `stage_count`). |
+| BR-STAGE-03 | Ticking the current stage (`complete_stage`) moves the job to the next; ticking the last completes the job (as `complete_job`) and puts it back on the first. |
+| BR-STAGE-04 | Each stage tick fires `household_management_stage_done` with the job, `stage`, `stage_number`, `stage_count`, who, and the labels. |
+| BR-STAGE-05 | The job's Done button and the card's tick do the current stage. `complete_job` completes the whole job whatever stage it's on. |
+| BR-STAGE-06 | A staged job in a session is one item; ticking it there completes the whole job. Unticking restores the stage it was on. |
+| BR-STAGE-07 | `set_stages` replaces a job's stages and puts it on the first; an empty list removes them. Changing stages in `update_job` does the same. |
+
+## Materials (BR-MAT)
+| ID | Requirement |
+|---|---|
+| BR-MAT-01 | A job can list up to 20 materials (plain names of up to 60 characters; a list, or one string split on new lines or commas). They're stored and shown only: the integration never adds them to a shopping list. |
+| BR-MAT-02 | Materials go out in the coming-due event. |
+| BR-MAT-03 | They show under the job's note on its row, in the edit sheet, and in the sensor's `materials`. |
+
+## Coming due and labels (BR-DUE, BR-LABEL)
+| ID | Requirement |
+|---|---|
+| BR-DUE-01 | A recurring job can have a lead time (`lead_days`, 0–60; none by default). When it's that many days or fewer from due, `household_management_job_coming_due` fires once for that due date. |
+| BR-DUE-02 | The event carries job_id, name, kind, area_id, room, owner, next_due, days_until_due, lead_days, materials, stages and labels. |
+| BR-DUE-03 | Automations match on a label, never a job id. |
+| BR-DUE-04 | Checked at the midnight refresh, when the integration starts and whenever anything changes. A lead time of 0 fires on the due day. |
+| BR-DUE-05 | `coming_due_for` remembers the due date it fired for; skip or snooze moves the date, so it can fire again. Done starts a new cycle. |
+| BR-DUE-06 | Ad hoc and once-off jobs, and jobs with no lead time, never fire it. Making a job ad hoc or once-off clears its lead time. |
+| BR-LABEL-01 | A job's labels are the HA labels on its device and on its sensor entity, combined. The integration stores none of its own. `add_job` and `update_job` take `labels` (names or ids; missing ones are created) and set them on the device. |
+| BR-LABEL-02 | Every event about a job carries `labels` (ids) and `room`. |
+| BR-LABEL-03 | `complete_job`, `complete_stage`, `set_stages`, `raise_job`, `skip_job` and `snooze_job` take `label` in place of `job` and act on every job with it, in one change. A label that doesn't exist, or that no job has, is refused with a message saying so. |
+
+Linking to shopping and finance (BR-LINK) is done in HA automations on these events, not in the integration.
+
+## Skip and snooze (BR-SKIP)
+| ID | Requirement |
+|---|---|
+| BR-SKIP-01 | `skip_job` moves a recurring job's due date one interval on without recording it as done. |
+| BR-SKIP-02 | Counted from the current due date; if that's still today or earlier, from today. |
+| BR-SKIP-03 | `snooze_job` pushes the due date out `days` (1–30, default 3), counted from the later of the due date and today. |
+| BR-SKIP-04 | Both set `due_override`; marking the job done clears it. |
+| BR-SKIP-05 | Recurring jobs only. On the card's edit sheet. Fire `household_management_job_skipped` / `_job_snoozed` with `next_due`. A job in an open session stays in it. |
 
 ## Notes (BR-NOTE)
 | ID | Requirement |
 |---|---|
-| BR-NOTE-01 | Each job and each room task can have a note (up to 500 characters, line breaks kept), e.g. which product to use or where things go. Its first line shows under the name; the full note is in the edit sheet. A room project's to-do items show the note as their description. |
+| BR-NOTE-01 | Each job can have a note (up to 500 characters, line breaks kept), e.g. which product to use or where things go. Its first line shows under the name; the full note is in the edit sheet. |
 
 ## Card (BR-UI)
 | ID | Requirement |
 |---|---|
-| BR-UI-01 | One card, registered automatically. `show: regular` shows the jobs (add or edit a job); `show: rooms` shows the room project, the other rooms with their lists, and Past rooms. `show: session` shows the open sessions. The default shows all three (sessions only while one is open). `owner: person.x` shows only that person's jobs (`include_unowned: true` adds jobs nobody owns), titles the card "<Name>'s jobs" and presets a new job's owner. It must work on a phone in the HA companion app. |
-| BR-UI-02 | While planning, the button always says **Start**. Pressed with nothing picked, it shows "No tasks selected" under it instead of starting. |
-| BR-UI-04 | `show: session`: each open session is a panel with its jobs (tick, take out), done/total, how long ago it started, and planned time against the time available ("~1 h + 1 ? of 1 h 30 min · 30 min spare"). **＋ Add jobs** opens the picker (BR-SES-02), **Rename** changes the name and time, **End session** ends it straight away. **＋ Session** asks for a name (blank for the date) and the time (No limit, 30 min, 1 h, 1½ h, 2 h, 3 h or any 15–720), then opens the picker. Job rows elsewhere show which session a job is in. |
-| BR-UI-03 | `show: regular` lists jobs by room (BR-JOB-05), with a toggle to the 0.4.0 view (Due now, Coming up, Later; needed ad hoc jobs count as due now, idle ones go under Later), remembered per browser. Each row shows its name, room (in the due-date view; in the room view the heading says it), status, "Raised N days ago" or "Added N days ago", estimate, Done, and **Raise** on idle ad hoc jobs. The Add/Edit job sheet has a Recurring / Ad hoc / Once-off choice, an estimate, and "Needs doing now" for a new ad hoc job. |
+| BR-UI-01 | One card, registered automatically. `show: regular` shows the jobs (add or edit a job); `show: rooms` shows the sticky (room) sessions. `show: session` shows the open sessions, sticky ones first. The default shows the jobs and any open sessions. `owner: person.x` shows only that person's jobs (`include_unowned: true` adds jobs nobody owns), titles the card "<Name>'s jobs" and presets a new job's owner. It must work on a phone in the HA companion app. |
+| BR-UI-04 | `show: session`: each open session is a panel with its jobs (tick, take out), done/total, how long ago it started, and planned time against the time available ("~1 h + 1 ? of 1 h 30 min · 30 min spare"). **＋ Add jobs** opens the picker (BR-SES-02), **Rename** changes the name and time, **End session** ends it straight away. **＋ Session** asks whether to stick it to a room, a name (blank for the date or the room) and the time (No limit, 30 min, 1 h, 1½ h, 2 h, 3 h or any 15–720), then opens the picker (not for a room session, which fills over time). A sticky session's panel has a box to type a new task in (BR-SES-14). Job rows elsewhere show which session a job is in. |
+| BR-UI-03 | `show: regular` lists jobs by room (BR-JOB-05), with a toggle to the 0.4.0 view (Due now, Coming up, Later; needed ad hoc jobs count as due now, idle ones go under Later), remembered per browser. Each row shows its name, room (in the due-date view; in the room view the heading says it), status, "Raised N days ago" or "Added N days ago", estimate, Done, and **Raise** on idle ad hoc jobs. The Add/Edit job sheet has a Recurring / Ad hoc / Once-off choice, an estimate, "Needs doing now" for a new ad hoc job, heads-up days (recurring), materials, stages (one per line), the labels (shown only: set them in HA or with `labels` on the actions), and **Skip this time** and **Snooze 3 days** (recurring). |
+| BR-UI-05 | A **Filter** button on the jobs list opens selects for person (with Nobody; hidden on an `owner:` card, which is already one person's), room (with No room), status (To do, Coming up, Done, Not needed), kind and label (labels in use). It applies to both views, a **Clear** button resets it, and it's remembered per browser and per `owner`. |
 
 ## Data (NFR)
 | ID | Requirement |
 |---|---|
 | NFR-02 | Data stored by an older version keeps working (0.2 room projects and backlogs became room task lists in 0.3). |
 | NFR-03 | Storage is version 1, minor version 2 from 0.5.0. Loading minor version 1 data (0.1–0.4) loses nothing: every job becomes recurring with no estimate, durations [], timer null and raised null, and empty `sessions` and `session_log` are added (used from 0.6.0; 0.6.0 needs no new minor version). Tested against storage written by 0.4.0 itself. Downgrading to 0.4.0 loads the data, but 0.4.0 fails on any ad hoc job (it has no every_days), so take a backup before upgrading. 0.5.0 likewise fails on once-off jobs, and ignores sessions. |
+| NFR-04 | 0.9.0 removes room projects (storage minor version 3). Each room task becomes an idle ad hoc job in its room, keeping its note and last done (a name already used gets " (room task)"). A project becomes its room's sticky session: picked tasks go in, ticked ones as done, the rest raised. The old data is kept under `legacy_rooms`; `room_log` stays but isn't shown. The room project sensor, select and to-do entities are removed, and a repair issue names them and any automations or scripts using them. Tested against storage written by 0.4.0 and 0.6.0 themselves. |
 
 ## Later / maybe
-Reminders to owners, kids' jobs, skipping or snoozing a job, history and streaks, voice (Assist) intents, per-job raise buttons and timer switches.
-
-Planned: 0.7.0 timer and measured time, 0.8.0 room projects per room.
+Reminders to owners, kids' jobs, history and streaks, voice (Assist) intents, per-job raise buttons and timer switches, the timer and measured time, a "do by" date for once-off jobs.

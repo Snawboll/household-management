@@ -10,13 +10,19 @@ A Home Assistant integration for keeping a house ticking over, built around two 
 - **Sessions.** A named list of jobs to get through in one go ("Saturday morning"), with the time
   you have. Tick jobs off as you go (they're done for real); end the session and whatever's left
   goes back on the list as it was.
-- **Rooms.** Each room has its own list of tidy-up and organising tasks, which you can add to any
-  time (like a shopping catalogue). A **room project** picks some of them to do this round (like a
-  shop). Once started it's fixed: tick things off, then confirm to finish. Each task done gets its
-  "last done" clock reset, anything not done is recorded under **Past rooms**, and the room done
-  longest ago comes up next.
+  A **sticky** session belongs to a room and stays open until you end it: a place to collect that
+  room's jobs (a bedroom makeover, say). Type a new task into it and it becomes a once-off job there.
+- **Stages and materials.** A job can have ordered stages (Fill, Put on, Empty): the Done button ticks
+  the current stage, and the last one completes the job. A job can also list the materials it needs.
+- **Skip and snooze.** Skip moves a recurring job's due date one interval on without recording it as
+  done; snooze pushes this due date out a few days (3 by default).
+- **Hooks for automations.** The integration never calls other integrations. Instead it fires events,
+  each carrying the job's Home Assistant **labels**, so an automation can match on a label rather than
+  a job: for example, add a job's materials to a shopping list when it's coming due, or complete a job
+  when a matching payment shows up. A recurring job with a lead time fires
+  `household_management_job_coming_due` once, that many days before it's due.
 
-Jobs and room tasks can each have a **note** (which product, where things go).
+Jobs can each have a **note** (which product, where things go).
 
 Rooms are your Home Assistant **areas**.
 
@@ -25,20 +31,20 @@ Rooms are your Home Assistant **areas**.
 | Entity | What it is |
 |---|---|
 | A device per job, in its room's area | Move the device to another area to move the job |
-| `sensor.<job>` | `due`, `soon` or `done` (recurring), `needed` or `idle` (ad hoc), `needed` or `done` (once-off), with `kind`, `next_due`, `days_until_due`, `every_days` (these three null unless recurring), `estimate_minutes`, `raised`, `session`, `last_done`, `last_done_by`, `owner`, `room`, `note` |
-| `button.<job>_done` | Marks the job done now, recording who pressed it |
-| `sensor.<name>_room_project` | `none`, `planning` or `active`, with the room, when it started and progress |
-| `select.<name>_room_project_room` | Which room the project is in |
-| `todo.<name>_room_project` | The project's tasks. While planning, adding picks a new task; once started, anything added waits for next time |
+| `sensor.<job>` | `due`, `soon` or `done` (recurring), `needed` or `idle` (ad hoc), `needed` or `done` (once-off), with `kind`, `next_due`, `days_until_due`, `every_days` (these three null unless recurring), `estimate_minutes`, `raised`, `session`, `last_done`, `last_done_by`, `owner`, `room`, `note`, `labels`, `lead_days`, `due_override`, `materials`, `stages`, `stage_name`, `stage_number`, `stage_count` |
+| `button.<job>_done` | Marks the job done now (or, with stages, ticks the current stage), recording who pressed it |
 | `sensor.household_sessions` | How many sessions are open |
-| `sensor.household_session_<name>` | One open session: `active`, with planned, done and remaining minutes. Goes when the session ends |
-| `todo.household_session_<name>` | The session's jobs: tick to mark done, add a job by name, delete to take it out |
+| `sensor.household_session_<name>` | One open session: `active`, with planned, done and remaining minutes, `sticky` and `room`. Goes when the session ends |
+| `todo.household_session_<name>` | The session's jobs: tick to mark done, add a job by name (in a sticky session, a new name makes a once-off job), delete to take it out |
 
-Events: `household_management_job_done`, `household_management_room_finished`, `household_management_session_ended`.
+Events (all start `household_management_`): `job_done`, `stage_done`, `job_coming_due`, `job_skipped`,
+`job_snoozed` and `session_ended`. Every event about a job carries its `job_id`, `name`, `room` and `labels`.
 
-Actions: `add_job`, `update_job`, `remove_job`, `complete_job`, `raise_job`, `start_session`, `rename_session`,
-`add_to_session`, `remove_from_session`, `set_session_job`, `end_session`, `set_room`, `add_room_task`,
-`remove_room_task`, `rename_room_task`, `select_room_task`, `set_room_task`, `start_room_project`, `finish_room_project`.
+Actions: `add_job`, `update_job` (both take `labels`, `materials`, `stages` and `lead_days`), `remove_job`,
+`complete_job`, `complete_stage`, `set_stages`, `raise_job`, `skip_job`, `snooze_job`, `start_session`
+(`sticky` and `room` for a room's session), `rename_session`, `add_to_session`, `remove_from_session`,
+`set_session_job`, `end_session`. `complete_job`, `complete_stage`, `set_stages`, `raise_job`, `skip_job` and
+`snooze_job` take `label` in place of `job`, and then act on every job with that label.
 See *Developer tools → Actions* for their fields.
 
 ## The card
@@ -48,14 +54,24 @@ The integration serves and registers its own dashboard card. Add it with:
 ```yaml
 type: custom:household-management-card
 show: regular   # or: session, rooms. Leave out for all of them.
-owner: person.kelsie   # optional: just this person's jobs
+owner: person.alex   # optional: just this person's jobs
 include_unowned: true  # optional, with owner: plus jobs nobody owns
 ```
 
 It shows the jobs grouped by room (or, with the toggle, **Due now**, **Coming up** and **Later**),
-open sessions and the room project, with one-tap ticks, a **Raise** button on idle ad hoc jobs, and
-a **＋ Job** form. `show: session` has **＋ Session**: name it, say how long you've got, and pick
-jobs room by room, with a hint for which fit.
+with a **Filter** (person, room, status, kind, label; remembered per browser), and any open sessions,
+with one-tap ticks, the current stage, materials, a **Raise** button on idle ad hoc jobs, and a
+**＋ Job** form (with Skip and Snooze for recurring jobs). `show: session` has **＋ Session**: name it,
+say how long you've got, and pick jobs room by room, with a hint for which fit, or stick it to a room.
+`show: rooms` shows just the sticky room sessions.
+
+### Upgrading from 0.6 or earlier
+
+0.9.0 drops room projects. Each room task becomes an idle ad hoc job in its room, and a room project
+becomes that room's sticky session (picked tasks go into it, ticked ones as done). The three room project
+entities are removed, and a repair notice lists them and any automations or scripts that used them. The
+old data is kept in storage under `legacy_rooms`. Take a backup first, so you can go
+back: older versions don't know about stages, skips or sticky sessions.
 
 ## Install
 

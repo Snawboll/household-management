@@ -46,6 +46,27 @@ add_job:
       selector:
         text:
           multiline: true
+    lead_days:
+      selector:
+        number:
+          min: 0
+          max: 60
+          mode: box
+          unit_of_measurement: days
+    materials:
+      example: '["dishwasher tablets"]'
+      selector:
+        text:
+          multiple: true
+    stages:
+      example: '["Fill", "Put on", "Empty"]'
+      selector:
+        text:
+          multiple: true
+    labels:
+      selector:
+        label:
+          multiple: true
 update_job:
   fields:
     job:
@@ -89,6 +110,27 @@ update_job:
       selector:
         text:
           multiline: true
+    lead_days:
+      selector:
+        number:
+          min: 0
+          max: 60
+          mode: box
+          unit_of_measurement: days
+    materials:
+      example: '["dishwasher tablets"]'
+      selector:
+        text:
+          multiple: true
+    stages:
+      example: '["Fill", "Put on", "Empty"]'
+      selector:
+        text:
+          multiple: true
+    labels:
+      selector:
+        label:
+          multiple: true
 remove_job:
   fields:
     job:
@@ -98,10 +140,12 @@ remove_job:
 complete_job:
   fields:
     job:
-      required: true
       example: "Change the sheets"
       selector:
         text:
+    label:
+      selector:
+        label:
     minutes:
       selector:
         number:
@@ -112,78 +156,61 @@ complete_job:
 raise_job:
   fields:
     job:
-      required: true
-      example: "Clean the windows"
+      example: "Change the sheets"
       selector:
         text:
-set_room:
+    label:
+      selector:
+        label:
+complete_stage:
   fields:
-    room:
+    job:
+      example: "Change the sheets"
       selector:
-        area:
-add_room_task:
+        text:
+    label:
+      selector:
+        label:
+set_stages:
   fields:
-    name:
-      required: true
+    job:
+      example: "Change the sheets"
       selector:
         text:
-    room:
+    label:
       selector:
-        area:
-    note:
+        label:
+    stages:
+      example: '["Fill", "Put on", "Empty"]'
       selector:
         text:
-          multiline: true
-remove_room_task:
+          multiple: true
+skip_job:
   fields:
-    task:
-      required: true
+    job:
+      example: "Change the sheets"
       selector:
         text:
-    room:
+    label:
       selector:
-        area:
-rename_room_task:
+        label:
+snooze_job:
   fields:
-    task:
-      required: true
+    job:
+      example: "Change the sheets"
       selector:
         text:
-    name:
+    label:
       selector:
-        text:
-    room:
+        label:
+    days:
+      example: "3"
       selector:
-        area:
-    note:
-      selector:
-        text:
-          multiline: true
-set_room_task:
-  fields:
-    task:
-      required: true
-      selector:
-        text:
-    done:
-      selector:
-        boolean:
-start_room_project:
-  fields: {}
-finish_room_project:
-  fields:
-    next:
-      selector:
-        boolean:
-select_room_task:
-  fields:
-    task:
-      required: true
-      selector:
-        text:
-    selected:
-      selector:
-        boolean:
+        number:
+          min: 1
+          max: 30
+          mode: box
+          unit_of_measurement: days
 start_session:
   fields:
     name:
@@ -203,6 +230,13 @@ start_session:
       selector:
         text:
           multiple: true
+    sticky:
+      default: false
+      selector:
+        boolean:
+    room:
+      selector:
+        area:
 rename_session:
   fields:
     session:

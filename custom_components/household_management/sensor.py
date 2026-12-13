@@ -1,5 +1,5 @@
 """Sensors: each job's status (due / soon / done, or needed / idle for ad hoc jobs,
-needed / done for once-off ones), the room project, and the sessions open."""
+needed / done for once-off ones), and the sessions open."""
 
 from __future__ import annotations
 
@@ -11,20 +11,20 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import HouseholdConfigEntry
 from .entity import (
+    HouseEntity,
     JobEntity,
-    ProjectEntity,
     SessionEntity,
     async_setup_job_platform,
     async_setup_session_platform,
 )
-from .model import ACTIVE, PLANNING, STATUSES
+from .model import STATUSES
 
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: HouseholdConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     manager = entry.runtime_data
-    async_add_entities([RoomProjectSensor(manager, entry), SessionsSensor(manager, entry)])
+    async_add_entities([SessionsSensor(manager, entry)])
     async_setup_job_platform(hass, entry, manager, async_add_entities, lambda m, j: [JobSensor(m, j)])
     async_setup_session_platform(hass, entry, manager, async_add_entities, SessionSensor)
 
@@ -60,6 +60,14 @@ class JobSensor(JobEntity, SensorEntity):
             "estimate_minutes": job.get("estimate_minutes"),
             "raised": job.get("raised"),
             "session": d["session"],
+            "labels": self.manager.job_labels(job["id"]),
+            "lead_days": job.get("lead_days"),
+            "materials": list(job.get("materials") or []),
+            "due_override": job.get("due_override"),
+            "stages": list(job.get("stages") or []),
+            "stage_name": d["stage_name"],
+            "stage_number": d["stage_number"],
+            "stage_count": d["stage_count"],
             "last_done": job.get("last_done"),
             "last_done_by": job.get("last_done_by"),
             "owner": job.get("owner"),
@@ -69,37 +77,7 @@ class JobSensor(JobEntity, SensorEntity):
         }
 
 
-class RoomProjectSensor(ProjectEntity, SensorEntity):
-    """BR-ROOM: none / planning / active, with the room, deadline and progress."""
-
-    _attr_translation_key = "room_project"
-    _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = ["none", PLANNING, ACTIVE]
-
-    def __init__(self, manager, entry) -> None:
-        super().__init__(manager, entry, "room_project")
-
-    @property
-    def native_value(self) -> str:
-        project = self.model.project
-        return project["state"] if project else "none"
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        p = self.model.describe_project()
-        if p is None:
-            return {"room": None}
-        return {
-            "room": self.manager.area_name(p["area_id"]),
-            "area_id": p["area_id"],
-            "started": p["started"],
-            "days_since_start": p["days_since_start"],
-            "done": p["done_count"],
-            "total": p["total"],
-        }
-
-
-class SessionsSensor(ProjectEntity, SensorEntity):
+class SessionsSensor(HouseEntity, SensorEntity):
     """BR-SES-01: how many sessions are open, and which."""
 
     _attr_translation_key = "sessions"
@@ -141,6 +119,8 @@ class SessionSensor(SessionEntity, SensorEntity):
         d = self.model.describe_session(session)
         return {
             "session_id": d["id"],
+            "sticky": d["sticky"],
+            "room": self.manager.area_name(d["area_id"]),
             "started": d["started"],
             "started_by": d["started_by"],
             "available_minutes": d["available_minutes"],

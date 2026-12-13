@@ -11,11 +11,13 @@ Two things live here:
 - **Sessions** (BR-SES): named lists of jobs to do in one go ("Saturday
   morning", "Before guests"), with the time available. Ticking a job off marks it
   done; ending a session puts whatever wasn't done back on the list unchanged.
-- **Rooms** (BR-ROOM): each room has its own list of tidy-up tasks (sort a
-  cupboard, wipe the skirting boards), like a shopping catalogue. A *room project*
-  picks some of them to do this round, like a shop. Once started the project
-  can't change; finishing it resets the clock on each task done. Then the next
-  room comes up.
+  A *sticky* session (BR-SES-12) belongs to a room and stays open until ended:
+  it's how a room gets a thorough going-over (it replaced room projects in 0.9.0).
+
+A job can also have ordered stages (BR-STAGE), materials (BR-MAT), a lead time
+for a "coming due" event (BR-DUE), and can be skipped or snoozed (BR-SKIP).
+Labels live in Home Assistant, so the model never sees them: the manager adds
+them to events and resolves `label` fields (BR-LABEL).
 
 Rooms are Home Assistant areas, passed in by id.
 """
@@ -29,9 +31,7 @@ import uuid
 
 MAX_EVERY_DAYS = 3650
 MAX_JOBS = 200
-MAX_ROOM_TASKS = 100
 MAX_NOTE = 500  # characters in a job's or task's note (BR-NOTE-01)
-MAX_ROOM_LOG = 50  # finished room projects kept (BR-ROOM-07)
 MAX_MINUTES = 1440  # an estimate or a measured time: up to a day (BR-TIME-01, BR-JOB-06)
 MAX_DURATIONS = 10  # measured times kept per job (BR-JOB-06)
 MAX_SESSIONS = 10  # sessions open at once (BR-SES-01)
@@ -40,6 +40,10 @@ MAX_SESSION_NAME = 60
 MIN_AVAILABLE, MAX_AVAILABLE = 15, 720  # a session's time available, in minutes (BR-SES-01)
 SESSION_MAX_HOURS = 24  # a session open longer ends at the next midnight (BR-SES-09)
 ONCE_KEEP_DAYS = 7  # a done once-off job is removed this many days later (BR-ONCE-03)
+MAX_ITEMS = 20  # materials or stages per job (BR-MAT-01, BR-STAGE-01)
+MAX_ITEM = 60  # characters in a material or a stage
+MAX_LEAD_DAYS = 60  # coming-due lead time (BR-DUE-01)
+MAX_SNOOZE_DAYS, DEFAULT_SNOOZE_DAYS = 30, 3  # BR-SKIP-03
 
 # Job kinds (BR-JOB-01, BR-ADHOC-01)
 RECURRING = "recurring"
@@ -57,14 +61,16 @@ NEEDED = "needed"
 IDLE = "idle"
 STATUSES = [DUE, SOON, DONE, NEEDED, IDLE]
 
-# Room project state (BR-ROOM-01)
-PLANNING = "planning"
-ACTIVE = "active"
-
 EVENT_JOB_DONE = "job_done"
-EVENT_ROOM_FINISHED = "room_finished"
 EVENT_SESSION_ENDED = "session_ended"
+EVENT_COMING_DUE = "job_coming_due"
+EVENT_SKIPPED = "job_skipped"
+EVENT_SNOOZED = "job_snoozed"
+EVENT_STAGE_DONE = "stage_done"
 
+
+# What unticking a session job puts back (BR-SES-05).
+UNDO_KEYS = ("last_done", "last_done_by", "raised", "stage", "stage_ticks", "due_override")
 
 _KIND_TEXT = {RECURRING: "a recurring job", ADHOC: "an ad hoc job", ONCE: "a once-off job"}
 
@@ -109,35 +115,112 @@ def soon_days(every_days: int) -> int:
     return max(1, min(7, round(every_days / 6)))
 
 
+JOB_DEFAULTS: dict[str, Any] = {
+    "owner": None,
+    "last_done_by": None,
+    "note": "",
+    # 0.5.0 (storage minor version 2): every older job is recurring (NFR-03).
+    "kind": RECURRING,
+    "estimate_minutes": None,
+    "durations": [],
+    "timer": None,  # unused until the timer is built
+    "raised": None,
+    # 0.9.0 (storage minor version 3)
+    "lead_days": None,
+    "coming_due_for": None,
+    "materials": [],
+    "due_override": None,
+    "stages": [],
+    "stage": 0,
+    "stage_ticks": [],
+}
+
+
 def default_data() -> dict[str, Any]:
-    # sessions: open sessions by id (from 0.6.0; stored empty from 0.5.0). session_log: ended ones.
-    return {"jobs": [], "project": None, "room_tasks": [], "room_history": {}, "room_log": [],
-            "sessions": {}, "session_log": []}
+    # sessions: open sessions by id. session_log: ended ones. room_log: finished room
+    # projects from before 0.9.0, kept for reference only.
+    return {"jobs": [], "sessions": {}, "session_log": [], "room_log": []}
 
 
-def normalise(data: dict[str, Any]) -> dict[str, Any]:
-    """Fill fields added in later versions so older stored data keeps working."""
+def normalise(data: dict[str, Any], area_names: dict[str, str] | None = None) -> dict[str, Any]:
+    """Fill fields added in later versions so older stored data keeps working (NFR-03).
+    Room projects (0.1 to 0.8) are turned into jobs and a sticky session (NFR-04);
+    area_names (area id to name) names that session after its room."""
     for key, value in default_data().items():
         data.setdefault(key, value)
     for job in data["jobs"]:
-        job.setdefault("owner", None)
-        job.setdefault("last_done_by", None)
-        job.setdefault("note", "")
-        # 0.5.0 (storage minor version 2): every older job is recurring (NFR-03).
-        job.setdefault("kind", RECURRING)
-        job.setdefault("estimate_minutes", None)
-        job.setdefault("durations", [])
-        job.setdefault("timer", None)  # unused until 0.7.0
-        job.setdefault("raised", None)
-    _migrate_rooms(data)
-    for task in data["room_tasks"]:
-        task.setdefault("note", "")
+        for key, value in JOB_DEFAULTS.items():
+            job.setdefault(key, list(value) if isinstance(value, list) else value)
+    for session in data["sessions"].values():
+        session.setdefault("sticky", False)
+        session.setdefault("area_id", None)
+    if "room_tasks" in data or "room_backlog" in data or data.get("project"):
+        _migrate_rooms(data)
+        _rooms_to_jobs(data, area_names or {})
     return data
+
+
+def _unique_name(jobs: list[dict[str, Any]], name: str) -> str:
+    taken = {norm(j["name"]) for j in jobs}
+    candidate, n = name, 1
+    while norm(candidate) in taken:
+        n += 1
+        candidate = f"{name} ({n})" if n > 2 else f"{name} (room task)"
+    return candidate
+
+
+def _rooms_to_jobs(data: dict[str, Any], area_names: dict[str, str]) -> None:
+    """0.9.0 (NFR-04): room projects are gone. Each room task becomes an idle ad hoc
+    job in its room, keeping its note and when it was last done. A project being
+    planned or under way becomes a sticky session for its room holding those jobs:
+    the ones ticked off are done (at the time they were ticked), the rest are raised.
+    The old room data is kept under legacy_rooms, untouched, for reference."""
+    jobs = data["jobs"]
+    task_job: dict[str, dict[str, Any]] = {}
+    for task in data.get("room_tasks") or []:
+        job = {**{k: (list(v) if isinstance(v, list) else v) for k, v in JOB_DEFAULTS.items()},
+               "id": _new_id(), "name": _unique_name(jobs, task["name"]), "kind": ADHOC,
+               "every_days": None, "area_id": task["area_id"], "created": task.get("created"),
+               "last_done": task.get("last_done"), "last_done_by": task.get("last_done_by"),
+               "note": task.get("note") or ""}
+        jobs.append(job)
+        task_job[task["id"]] = job
+    project = data.get("project")
+    if project and project.get("area_id"):
+        area = project["area_id"]
+        base = area_names.get(area) or "Room"
+        names = {norm(s["name"]) for s in data["sessions"].values()}
+        name, n = base, 1
+        while norm(name) in names:
+            n += 1
+            name = f"{base} {n}"
+        session = {"id": project.get("id") or _new_id(), "name": name, "started": project.get("started")
+                   or project.get("created"), "started_by": None, "available_minutes": None,
+                   "job_ids": [], "ticks": {}, "ended": None, "sticky": True, "area_id": area}
+        for tid in project.get("task_ids", []):
+            job = task_job.get(tid)
+            if job is None:
+                continue
+            session["job_ids"].append(job["id"])
+            tick = (project.get("ticks") or {}).get(tid)
+            if tick:
+                undo = {"last_done": job["last_done"], "last_done_by": job["last_done_by"], "raised": None,
+                        "stage": 0, "stage_ticks": [], "due_override": None}
+                job["last_done"], job["last_done_by"] = tick.get("at"), tick.get("by")
+                session["ticks"][job["id"]] = {"at": tick.get("at"), "by": tick.get("by"), "minutes": None,
+                                               "undo": undo}
+            else:
+                job["raised"] = session["started"]
+        data["sessions"][session["id"]] = session
+    data["legacy_rooms"] = {"room_tasks": data.pop("room_tasks", []), "project": data.pop("project", None),
+                            "room_history": data.pop("room_history", {})}
+    data.pop("room_backlog", None)
 
 
 def _migrate_rooms(data: dict[str, Any]) -> None:
     """0.1/0.2 kept a project's tasks inside the project and leftovers in a backlog.
     From 0.3 each room has a task list, and a project picks from it (NFR-02)."""
+    data.setdefault("room_tasks", [])
     tasks = data["room_tasks"]
 
     def task_for(area_id: str, name: str) -> dict[str, Any]:
@@ -233,6 +316,45 @@ class HouseholdModel:
         return None if value is None or value == "" else self._minutes(value)
 
     @staticmethod
+    def _lead(value: Any) -> int | None:
+        """BR-DUE-01: days before due that "coming due" fires, 0 to 60, or none."""
+        if value is None or value == "":
+            return None
+        if isinstance(value, bool):
+            raise HouseholdError("The lead time must be a whole number of days")
+        try:
+            days = int(value)
+        except (TypeError, ValueError) as err:
+            raise HouseholdError("The lead time must be a whole number of days") from err
+        if not 0 <= days <= MAX_LEAD_DAYS:
+            raise HouseholdError(f"The lead time must be between 0 and {MAX_LEAD_DAYS} days")
+        return days
+
+    @staticmethod
+    def _items(value: Any, what: str, *, unique: bool = False) -> list[str]:
+        """Materials or stages: a list of short names (a comma-separated string is fine too)."""
+        if value is None or value == "":
+            return []
+        if isinstance(value, str):
+            value = value.split("\n") if "\n" in value else value.split(",")
+        items = [clean(v) for v in value if clean(v)]
+        if len(items) > MAX_ITEMS:
+            raise HouseholdError(f"A job can have up to {MAX_ITEMS} {what}")
+        for item in items:
+            if len(item) > MAX_ITEM:
+                raise HouseholdError(f"Each of a job's {what} can be up to {MAX_ITEM} characters")
+        if unique and len({norm(i) for i in items}) != len(items):
+            raise HouseholdError(f"A job's {what} must all be different")
+        return items
+
+    def _stages(self, value: Any) -> list[str]:
+        """BR-STAGE-01: no stages, or 2 to 20 different ones in order."""
+        stages = self._items(value, "stages", unique=True)
+        if len(stages) == 1:
+            raise HouseholdError("A job with stages needs at least 2 (or none)")
+        return stages
+
+    @staticmethod
     def _kind(value: Any) -> str:
         kind = norm(value).replace(" ", "").replace("-", "").replace("_", "") or RECURRING
         kind = _KIND_ALIASES.get(kind, kind)
@@ -259,11 +381,15 @@ class HouseholdModel:
         kind: str = RECURRING,
         estimate_minutes: int | None = None,
         raised: bool = True,
+        lead_days: int | None = None,
+        materials: list[str] | None = None,
+        stages: list[str] | None = None,
     ) -> dict[str, Any]:
         """BR-JOB-01: a named job, optionally in a room and owned. A recurring job repeats
         every N days; an ad hoc one has no interval and starts raised unless told not to
         (BR-ADHOC-01, BR-ADHOC-03); a once-off one is needed from now (BR-ONCE-01).
-        Any job can have an estimate (BR-TIME-01)."""
+        Any job can have an estimate (BR-TIME-01), materials (BR-MAT-01) and stages
+        (BR-STAGE-01); a recurring one a lead time (BR-DUE-01)."""
         name = clean(name)
         if not name:
             raise HouseholdError("Give the job a name")
@@ -292,6 +418,13 @@ class HouseholdModel:
             "timer": None,
             # Once-off: raised is when it was added, so it reads "added N days ago".
             "raised": self._ts() if (kind == ADHOC and raised) or kind == ONCE else None,
+            "lead_days": self._lead(lead_days) if kind == RECURRING else None,
+            "coming_due_for": None,
+            "materials": self._items(materials, "materials"),
+            "due_override": None,
+            "stages": self._stages(stages),
+            "stage": 0,
+            "stage_ticks": [],
         }
         self.jobs.append(job)
         return job
@@ -331,6 +464,17 @@ class HouseholdModel:
         new["kind"] = kind
         if "estimate_minutes" in changes:
             new["estimate_minutes"] = self._estimate(changes["estimate_minutes"])
+        if "lead_days" in changes:
+            new["lead_days"] = self._lead(changes["lead_days"])
+        if kind != RECURRING:
+            new["lead_days"] = None  # BR-DUE-06: only recurring jobs come due
+            new["due_override"] = None
+        if "materials" in changes:
+            new["materials"] = self._items(changes["materials"], "materials")
+        if "stages" in changes:
+            stages = self._stages(changes["stages"])
+            if stages != job["stages"]:  # a new list starts at the first stage (BR-STAGE-07)
+                new.update(stages=stages, stage=0, stage_ticks=[])
         for key in ("area_id", "owner"):
             if key in changes:
                 new[key] = changes[key] or None
@@ -354,12 +498,16 @@ class HouseholdModel:
         job = self.require_job(ref)
         if minutes is not None:
             minutes = self._minutes(minutes, "How long it took")
-        undo = {k: job.get(k) for k in ("last_done", "last_done_by", "raised")}
+        undo = {k: job.get(k) for k in UNDO_KEYS}
+        undo["stage_ticks"] = list(job["stage_ticks"])
         now = self._ts()
         job["last_done"] = now
         job["last_done_by"] = by or None
         if job["kind"] == ADHOC:
             job["raised"] = None
+        # A finished job starts again from its first stage; a skip or snooze is used up
+        # (BR-STAGE-03, BR-SKIP-04).
+        job["stage"], job["stage_ticks"], job["due_override"] = 0, [], None
         if minutes is not None:
             job["durations"].append({"at": now, "minutes": minutes, "by": by or None})
             del job["durations"][:-MAX_DURATIONS]
@@ -375,13 +523,91 @@ class HouseholdModel:
         return job
 
     def raise_job(self, ref: str) -> dict[str, Any]:
-        """BR-ADHOC-02: an ad hoc job needs doing: it's needed, raised now. Raising it
-        again moves raised to now (raised is when it was last raised)."""
+        """BR-ADHOC-02: an ad hoc job needs doing: it's needed, raised now. Raising one
+        that's already raised does nothing, so it keeps how long it's been waiting."""
         job = self.require_job(ref)
         if job["kind"] != ADHOC:
             raise HouseholdError(f"'{job['name']}' is {_KIND_TEXT[job['kind']]}. Only ad hoc jobs can be raised")
-        job["raised"] = self._ts()
+        if not job.get("raised"):
+            job["raised"] = self._ts()
         return job
+
+    # ----------------------------------------------------------- stages
+
+    def complete_stage(self, ref: str, by: str | None = None) -> dict[str, Any]:
+        """BR-STAGE-03/04: tick the current stage and move on to the next. Ticking the
+        last one completes the job, which goes back to the first. A job without stages
+        is simply completed."""
+        job = self.require_job(ref)
+        if not job["stages"]:
+            return self.complete_job(job["id"], by)
+        index = min(job["stage"], len(job["stages"]) - 1)
+        job["stage_ticks"].append({"stage": index, "at": self._ts(), "by": by or None})
+        self._fire(EVENT_STAGE_DONE, {"job_id": job["id"], "name": job["name"], "stage": job["stages"][index],
+                                      "stage_number": index + 1, "stage_count": len(job["stages"]), "by": by})
+        if index + 1 >= len(job["stages"]):
+            return self.complete_job(job["id"], by)
+        job["stage"] = index + 1
+        return job
+
+    def set_stages(self, ref: str, stages: list[str] | None) -> dict[str, Any]:
+        """BR-STAGE-07: replace a job's stages (none removes them); it goes back to the first."""
+        job = self.require_job(ref)
+        job.update(stages=self._stages(stages), stage=0, stage_ticks=[])
+        return job
+
+    # ----------------------------------------------------------- skip, snooze, coming due
+
+    def _require_recurring(self, ref: str, what: str) -> dict[str, Any]:
+        job = self.require_job(ref)
+        if job["kind"] != RECURRING:
+            raise HouseholdError(f"'{job['name']}' is {_KIND_TEXT[job['kind']]}. Only recurring jobs can be {what}")
+        return job
+
+    def skip_job(self, ref: str) -> dict[str, Any]:
+        """BR-SKIP-01/02: move the due date one interval on without recording it as done,
+        counted from the due date, or from today if that would still leave it due."""
+        job = self._require_recurring(ref, "skipped")
+        nxt = self.next_due(job) + timedelta(days=job["every_days"])
+        if nxt <= self._today():
+            nxt = self._today() + timedelta(days=job["every_days"])
+        job["due_override"] = nxt.isoformat()
+        self._fire(EVENT_SKIPPED, {"job_id": job["id"], "name": job["name"], "next_due": job["due_override"]})
+        return job
+
+    def snooze_job(self, ref: str, days: int | None = None) -> dict[str, Any]:
+        """BR-SKIP-03: push this due date out (1 to 30 days, 3 if not said), counted from
+        the later of the due date and today."""
+        job = self._require_recurring(ref, "snoozed")
+        days = DEFAULT_SNOOZE_DAYS if days is None else days
+        if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= MAX_SNOOZE_DAYS:
+            raise HouseholdError(f"Snooze for 1 to {MAX_SNOOZE_DAYS} days")
+        nxt = max(self.next_due(job), self._today()) + timedelta(days=days)
+        job["due_override"] = nxt.isoformat()
+        self._fire(EVENT_SNOOZED, {"job_id": job["id"], "name": job["name"], "next_due": job["due_override"],
+                                   "days": days})
+        return job
+
+    def check_coming_due(self) -> list[dict[str, Any]]:
+        """BR-DUE-01/04/05: fire "coming due" once for each due date, as soon as a
+        recurring job with a lead time is that many days or fewer from it (checked at
+        midnight, at start and whenever something changes)."""
+        fired = []
+        for job in self.jobs:
+            if job["kind"] != RECURRING or job.get("lead_days") is None:
+                continue
+            nxt = self.next_due(job)
+            days = (nxt - self._today()).days
+            if days > job["lead_days"] or job.get("coming_due_for") == nxt.isoformat():
+                continue
+            job["coming_due_for"] = nxt.isoformat()
+            self._fire(EVENT_COMING_DUE, {
+                "job_id": job["id"], "name": job["name"], "kind": job["kind"], "area_id": job.get("area_id"),
+                "owner": job.get("owner"), "next_due": nxt.isoformat(), "days_until_due": days,
+                "lead_days": job["lead_days"], "materials": list(job["materials"]), "stages": list(job["stages"]),
+            })
+            fired.append(job)
+        return fired
 
     def tidy_once_jobs(self) -> list[dict[str, Any]]:
         """BR-ONCE-03: a once-off job done a week ago or more is removed, unless it's in
@@ -396,8 +622,15 @@ class HouseholdModel:
         return gone
 
     def next_due(self, job: dict[str, Any]) -> date | None:
+        """The skip or snooze date if there is one (BR-JOB-09), else last done plus
+        every_days, or today if never done. None for jobs that aren't recurring."""
         if job.get("kind", RECURRING) != RECURRING:
             return None
+        if job.get("due_override"):
+            try:
+                return date.fromisoformat(job["due_override"])
+            except ValueError:
+                pass
         done = parse_ts(job.get("last_done"))
         if done is None:
             return self._today()
@@ -435,6 +668,10 @@ class HouseholdModel:
             "raised_days": self._days_since(job.get("raised")),
             "session_id": session["id"] if session else None,
             "session": session["name"] if session else None,
+            # BR-STAGE-02: "Put on (2 of 3)"
+            "stage_name": job["stages"][min(job["stage"], len(job["stages"]) - 1)] if job["stages"] else None,
+            "stage_number": min(job["stage"], len(job["stages"]) - 1) + 1 if job["stages"] else None,
+            "stage_count": len(job["stages"]) or None,
         }
 
     def job_rank(self, job: dict[str, Any]) -> tuple:
@@ -577,12 +814,29 @@ class HouseholdModel:
 
     def start_session(
         self, name: str | None = None, available_minutes: int | None = None,
-        jobs: list[str] | str | None = None, by: str | None = None,
+        jobs: list[str] | str | None = None, by: str | None = None, *,
+        sticky: bool = False, area_id: str | None = None, room_name: str | None = None,
     ) -> dict[str, Any]:
-        """BR-SES-01: open a session, optionally with the time available and some jobs."""
+        """BR-SES-01: open a session, optionally with the time available and some jobs.
+        BR-SES-12/15: a sticky one belongs to a room (one per room), is named after it
+        unless told otherwise, and stays open until ended."""
         if len(self.sessions) >= MAX_SESSIONS:
             raise HouseholdError(f"There can be up to {MAX_SESSIONS} sessions open. End one first")
-        name = self._session_name(name) if clean(name) else self._default_session_name()
+        if sticky:
+            if not area_id:
+                raise HouseholdError("A sticky session needs a room")
+            other = next((x for x in self.sessions.values() if x.get("sticky") and x.get("area_id") == area_id), None)
+            if other is not None:
+                raise HouseholdError(f"{room_name or 'That room'} already has a sticky session: '{other['name']}'")
+        if clean(name):
+            name = self._session_name(name)
+        elif sticky and clean(room_name):
+            base, name, n = clean(room_name), clean(room_name), 1
+            while self.find_session(name) is not None:
+                n += 1
+                name = f"{base} {n}"
+        else:
+            name = self._default_session_name()
         available = self._available(available_minutes)
         picked = self._jobs_for_session(jobs, None)
         session = {
@@ -594,6 +848,8 @@ class HouseholdModel:
             "job_ids": [j["id"] for j in picked],
             "ticks": {},
             "ended": None,
+            "sticky": bool(sticky),
+            "area_id": area_id if sticky else None,
         }
         self.sessions[session["id"]] = session
         return session
@@ -610,9 +866,16 @@ class HouseholdModel:
         return session
 
     def add_to_session(self, jobs: list[str] | str, ref: str | None = None) -> dict[str, Any]:
-        """BR-SES-03: put jobs in a session. A job already in it stays where it is."""
+        """BR-SES-03: put jobs in a session. A job already in it stays where it is.
+        BR-SES-14: in a sticky session, a name that isn't a job becomes a new once-off
+        job in its room."""
         session = self.require_session(ref)
-        for job in self._jobs_for_session(jobs, session):
+        refs = [jobs] if isinstance(jobs, str) else list(jobs or [])
+        if session.get("sticky"):
+            for ref_ in refs:
+                if clean(ref_) and self.find_job(ref_) is None:
+                    self.add_job(ref_, kind=ONCE, area_id=session.get("area_id"))
+        for job in self._jobs_for_session(refs, session):
             if job["id"] not in session["job_ids"]:
                 session["job_ids"].append(job["id"])
         return session
@@ -660,8 +923,9 @@ class HouseholdModel:
             return session
         if job.get("last_done") == tick["at"]:
             undo = tick.get("undo") or {}
-            for key in ("last_done", "last_done_by", "raised"):
-                job[key] = undo.get(key)
+            for key in UNDO_KEYS:
+                if key in undo:  # ticks from before 0.9.0 hold only the first three
+                    job[key] = list(undo[key]) if isinstance(undo[key], list) else undo[key]
             job["durations"] = [row for row in job["durations"] if row["at"] != tick["at"]]
         del session["ticks"][job["id"]]
         return session
@@ -691,6 +955,8 @@ class HouseholdModel:
             "available_minutes": session.get("available_minutes"),
             "done": done,
             "not_done": not_done,
+            "sticky": bool(session.get("sticky")),
+            "area_id": session.get("area_id"),
         }
         del self.sessions[session["id"]]
         log = self.data["session_log"]
@@ -698,15 +964,17 @@ class HouseholdModel:
         del log[:-MAX_SESSION_LOG]
         self._fire(EVENT_SESSION_ENDED, {"session_id": record["id"], "name": record["name"],
                                           "available_minutes": record["available_minutes"],
-                                          "done": done, "not_done": not_done})
+                                          "done": done, "not_done": not_done,
+                                          "sticky": record["sticky"], "area_id": record["area_id"]})
         return record
 
     def end_stale_sessions(self) -> list[dict[str, Any]]:
-        """BR-SES-09: run at midnight: a session open more than a day ends."""
+        """BR-SES-09: run at midnight: a session open more than a day ends. Sticky
+        sessions stay open until someone ends them (BR-SES-12)."""
         now = self._now()
         stale = [s for s in self.open_sessions()
-                 if (started := parse_ts(s.get("started"))) is None
-                 or now - started > timedelta(hours=SESSION_MAX_HOURS)]
+                 if not s.get("sticky") and ((started := parse_ts(s.get("started"))) is None
+                                             or now - started > timedelta(hours=SESSION_MAX_HOURS))]
         return [self.end_session(s["id"]) for s in stale]
 
     def describe_session(self, session: dict[str, Any]) -> dict[str, Any]:
@@ -732,6 +1000,8 @@ class HouseholdModel:
             "started": session["started"],
             "started_by": session.get("started_by"),
             "available_minutes": available,
+            "sticky": bool(session.get("sticky")),
+            "area_id": session.get("area_id"),
             "jobs": jobs,
             "done": sum(1 for j in jobs if j["done"]),
             "total": len(jobs),
@@ -741,252 +1011,9 @@ class HouseholdModel:
             "remaining_minutes": available - planned if available is not None else None,
         }
 
-    # ========================================================= room tasks
-    # Each room (area) has its own list of tidy-up tasks, kept for good (BR-ROOM-01).
-    # A room project picks some of them to do this round, like a shop picks from
-    # the catalogue.
-
-    @property
-    def room_tasks(self) -> list[dict[str, Any]]:
-        return self.data["room_tasks"]
-
-    def tasks_for(self, area_id: str) -> list[dict[str, Any]]:
-        return [t for t in self.room_tasks if t["area_id"] == area_id]
-
-    def find_room_task(self, ref: str | None, area_id: str | None = None) -> dict[str, Any] | None:
-        """A room task by id, or by name within a room (the project's room if none given)."""
-        for t in self.room_tasks:
-            if t["id"] == ref:
-                return t
-        area_id = area_id or (self.project["area_id"] if self.project else None)
-        key = norm(ref)
-        for t in self.room_tasks:
-            if (area_id is None or t["area_id"] == area_id) and norm(t["name"]) == key:
-                return t
-        return None
-
-    def require_room_task(self, ref: str | None, area_id: str | None = None) -> dict[str, Any]:
-        task = self.find_room_task(ref, area_id)
-        if task is None:
-            raise HouseholdError(f"There's no room task called '{clean(ref)}'")
-        return task
-
-    def add_room_task(self, area_id: str | None, name: str, note: str | None = None) -> dict[str, Any]:
-        """BR-ROOM-02: add a task to any room's list, at any time. If that room's project
-        is being planned, the task is picked for it too. If it's under way, the task
-        waits for the room's next turn (the project itself doesn't change)."""
-        area_id = area_id or (self.project["area_id"] if self.project else None)
-        if not area_id:
-            raise HouseholdError("Pick a room for the task")
-        name = clean(name)
-        if not name:
-            raise HouseholdError("Give the task a name")
-        if any(norm(t["name"]) == norm(name) for t in self.tasks_for(area_id)):
-            raise HouseholdError(f"'{name}' is already on this room's list")
-        if len(self.tasks_for(area_id)) >= MAX_ROOM_TASKS:
-            raise HouseholdError(f"A room can have up to {MAX_ROOM_TASKS} tasks")
-        task = {"id": _new_id(), "area_id": area_id, "name": name, "created": self._ts(),
-                "last_done": None, "last_done_by": None, "times_done": 0, "note": clean_note(note)}
-        self.room_tasks.append(task)
-        project = self.project
-        if project and project["area_id"] == area_id and project["state"] == PLANNING:
-            project["task_ids"].append(task["id"])
-        return task
-
-    def rename_room_task(
-        self, ref: str, name: str | None = None, area_id: str | None = None, note: str | None = None
-    ) -> dict[str, Any]:
-        """BR-ROOM-02, BR-NOTE-01: reword a task or change its note. It changes everywhere,
-        including a project under way."""
-        task = self.require_room_task(ref, area_id)
-        if name is not None:
-            name = clean(name)
-            if not name:
-                raise HouseholdError("Give the task a name")
-            if any(t is not task and norm(t["name"]) == norm(name) for t in self.tasks_for(task["area_id"])):
-                raise HouseholdError(f"'{name}' is already on this room's list")
-            task["name"] = name
-        if note is not None:
-            task["note"] = clean_note(note)
-        return task
-
-    def remove_room_task(self, ref: str, area_id: str | None = None) -> dict[str, Any]:
-        """BR-ROOM-02: delete a task from its room's list. Not while it's part of a project
-        under way: that project can't change (BR-ROOM-04)."""
-        task = self.require_room_task(ref, area_id)
-        project = self.project
-        if project and task["id"] in project["task_ids"]:
-            if project["state"] == ACTIVE:
-                raise HouseholdError(f"'{task['name']}' is part of the room project under way. Finish it first")
-            project["task_ids"].remove(task["id"])
-        self.data["room_tasks"] = [t for t in self.room_tasks if t is not task]
-        return task
-
-    # ========================================================= room project
-
-    @property
-    def project(self) -> dict[str, Any] | None:
-        return self.data["project"]
-
-    def _require_project(self) -> dict[str, Any]:
-        if self.project is None:
-            raise HouseholdError("There's no room project. Pick a room first")
-        return self.project
-
-    def set_room(self, area_id: str) -> dict[str, Any]:
-        """BR-ROOM-03: start planning a project for a room. A project being planned can be
-        swapped for another room; one under way can't (BR-ROOM-04)."""
-        if not area_id:
-            raise HouseholdError("Pick a room")
-        project = self.project
-        if project and project["area_id"] == area_id:
-            return project
-        if project and project["state"] == ACTIVE:
-            raise HouseholdError("A room project is under way. Finish it before starting another room")
-        self.data["project"] = {
-            "id": _new_id(),
-            "area_id": area_id,
-            "state": PLANNING,
-            "created": self._ts(),
-            "started": None,
-            "task_ids": [],
-            "ticks": {},
-        }
-        return self.project
-
-    def select_task(self, ref: str, selected: bool = True) -> dict[str, Any]:
-        """BR-ROOM-03: while planning, pick (or unpick) a task from the room's list."""
-        project = self._require_project()
-        if project["state"] != PLANNING:
-            raise HouseholdError("The room project is under way, so what's in it can't change")
-        task = self.require_room_task(ref, project["area_id"])
-        if task["area_id"] != project["area_id"]:
-            raise HouseholdError(f"'{task['name']}' belongs to another room")
-        if selected and task["id"] not in project["task_ids"]:
-            project["task_ids"].append(task["id"])
-        elif not selected and task["id"] in project["task_ids"]:
-            project["task_ids"].remove(task["id"])
-        return project
-
-    def start_project(self) -> dict[str, Any]:
-        """BR-ROOM-04: lock the selection. From here only ticking changes."""
-        project = self._require_project()
-        if project["state"] == ACTIVE:
-            return project
-        if not project["task_ids"]:
-            raise HouseholdError("Pick some tasks for this room first")
-        project["state"] = ACTIVE
-        project["started"] = self._ts()
-        return project
-
-    def _project_task(self, ref: str) -> dict[str, Any]:
-        project = self._require_project()
-        task = self.require_room_task(ref, project["area_id"])
-        if task["id"] not in project["task_ids"]:
-            raise HouseholdError(f"'{task['name']}' isn't part of this room project")
-        return task
-
-    def set_task_done(self, ref: str, done: bool, by: str | None = None) -> dict[str, Any]:
-        """Tick (or untick) a task of the project under way. Finishing the room is a
-        separate, confirmed step (BR-ROOM-05)."""
-        project = self._require_project()
-        if project["state"] != ACTIVE:
-            raise HouseholdError("Start the room project before ticking things off")
-        task = self._project_task(ref)
-        if done:
-            project["ticks"][task["id"]] = {"at": self._ts(), "by": by or None}
-        else:
-            project["ticks"].pop(task["id"], None)
-        return task
-
-    def finish_project(self, by: str | None = None) -> dict[str, Any]:
-        """BR-ROOM-05/06: close the room. Each task done resets its clock (last done);
-        tasks not done keep theirs and are recorded as not done in the room log."""
-        project = self._require_project()
-        if project["state"] != ACTIVE:
-            raise HouseholdError("The room project hasn't started")
-        by_id = {t["id"]: t for t in self.room_tasks}
-        done, not_done = [], []
-        for tid in project["task_ids"]:
-            task = by_id.get(tid)
-            if task is None:
-                continue
-            tick = project["ticks"].get(tid)
-            if tick:
-                task["last_done"] = tick["at"]
-                task["last_done_by"] = tick.get("by")
-                task["times_done"] = task.get("times_done", 0) + 1
-                done.append({"name": task["name"], "by": tick.get("by")})
-            else:
-                not_done.append(task["name"])
-        record = {
-            "id": project["id"],
-            "area_id": project["area_id"],
-            "started": project.get("started"),
-            "finished": self._ts(),
-            "finished_by": by or None,
-            "done": done,
-            "not_done": not_done,
-        }
-        self.data["room_history"][project["area_id"]] = record["finished"]
-        log = self.data["room_log"]
-        log.append(record)
-        del log[:-MAX_ROOM_LOG]
-        self.data["project"] = None
-        self._fire(EVENT_ROOM_FINISHED, {**record, "done": [d["name"] for d in done]})
-        return record
-
-    def next_room(self, area_ids: list[str]) -> str | None:
-        """BR-ROOM-07: the room whose project was finished longest ago (never first),
-        in the given order for ties. The current room comes last."""
-        if not area_ids:
-            return None
-        current = self.project["area_id"] if self.project else None
-        history = self.data["room_history"]
-        order = {a: i for i, a in enumerate(area_ids)}
-        candidates = [a for a in area_ids if a != current] or list(area_ids)
-        return min(candidates, key=lambda a: (history.get(a) or "", order[a]))
-
     def _days_since(self, ts: str | None) -> int | None:
         when = parse_ts(ts)
         return (self._today() - self._local_date(when)).days if when else None
-
-    def describe_room_task(self, task: dict[str, Any]) -> dict[str, Any]:
-        return {**task, "days_since_done": self._days_since(task.get("last_done"))}
-
-    def room_lists(self) -> dict[str, list[dict[str, Any]]]:
-        """Each room's tasks, the longest since done first (never done at the top)."""
-        out: dict[str, list[dict[str, Any]]] = {}
-        for task in self.room_tasks:
-            out.setdefault(task["area_id"], []).append(self.describe_room_task(task))
-        for tasks in out.values():
-            tasks.sort(key=lambda t: (t["last_done"] or "", norm(t["name"])))
-        return out
-
-    def describe_project(self) -> dict[str, Any] | None:
-        project = self.project
-        if project is None:
-            return None
-        by_id = {t["id"]: t for t in self.room_tasks}
-        tasks = []
-        for tid in project["task_ids"]:
-            task = by_id.get(tid)
-            if task is None:
-                continue
-            tick = project["ticks"].get(tid)
-            tasks.append({**self.describe_room_task(task), "done": bool(tick),
-                          "done_by": tick.get("by") if tick else None})
-        return {
-            "id": project["id"],
-            "area_id": project["area_id"],
-            "state": project["state"],
-            "created": project["created"],
-            "started": project["started"],
-            "days_since_start": self._days_since(project["started"]),
-            "tasks": tasks,
-            "done_count": sum(1 for t in tasks if t["done"]),
-            "total": len(tasks),
-        }
 
     # ============================================================= snapshot
 
@@ -994,10 +1021,6 @@ class HouseholdModel:
         jobs = [self.describe_job(j) for j in sorted(self.jobs, key=self.job_rank)]
         return {
             "jobs": jobs,
-            "project": self.describe_project(),
-            "room_history": dict(self.data["room_history"]),
-            "room_lists": self.room_lists(),
-            "room_log": list(reversed(self.data["room_log"][-20:])),  # newest first
             "sessions": [self.describe_session(s) for s in self.open_sessions()],
             "session_log": list(reversed(self.data["session_log"])),  # newest first
         }

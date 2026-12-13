@@ -1,4 +1,8 @@
-"""Actions (services) for jobs, sessions and the room project (§5)."""
+"""Actions (services) for jobs and sessions (spec section 7).
+
+Actions an automation uses on a job take `label` in place of `job`, and act on every
+job with that label (BR-LABEL-03), so an automation never has to name a job.
+"""
 
 from __future__ import annotations
 
@@ -14,18 +18,29 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .manager import HouseholdManager
+from .model import HouseholdModel
 from .people import check_person, person_for_user
 
 EVERY = vol.All(vol.Coerce(int), vol.Range(min=1, max=3650))
 MINUTES = vol.All(vol.Coerce(int), vol.Range(min=1, max=1440))
+LEAD = vol.Any(None, "", vol.All(vol.Coerce(int), vol.Range(min=0, max=60)))
+SNOOZE = vol.All(vol.Coerce(int), vol.Range(min=1, max=30))
 KIND = vol.All(cv.string, vol.Lower, vol.In([
     "recurring", "adhoc", "ad hoc", "ad_hoc", "ad-hoc",
     "once", "once off", "once-off", "once_off", "oneoff", "one-off", "one off",
 ]))
 AVAILABLE = vol.Any(None, "", vol.All(vol.Coerce(int), vol.Range(min=15, max=720)))
+# materials, stages, labels: a list, or one string split on new lines or commas
+ITEMS = vol.Any(None, [cv.string], cv.string)
 SESSION = {vol.Optional("session"): vol.Any(None, cv.string)}  # the only open one if not given
 JOB = {vol.Required("job"): cv.string}
+# BR-LABEL-03: `job` or `label`, not both.
+TARGET = {vol.Exclusive("job", "target"): cv.string, vol.Exclusive("label", "target"): cv.string}
 OWNER = vol.Any(None, "", cv.entity_id)
+
+
+def _targeted(schema: dict) -> vol.Schema:
+    return vol.All(vol.Schema({**TARGET, **schema}), cv.has_at_least_one_key("job", "label"))
 
 
 def manager_for(hass: HomeAssistant) -> HouseholdManager:
@@ -44,6 +59,24 @@ def _owner(m: HouseholdManager, d: dict[str, Any]) -> str | None:
     return owner
 
 
+def _describe(m: HouseholdManager, job: dict[str, Any]) -> dict[str, Any]:
+    d = m.model.describe_job(job)
+    return {**d, "room": m.area_name(job.get("area_id")), "labels": m.job_labels(job["id"])}
+
+
+def _on_targets(
+    m: HouseholdManager, d: dict[str, Any], apply: Callable[[HouseholdModel, str], dict[str, Any]]
+) -> dict[str, Any]:
+    """Run apply on the job named, or on every job with the label (one change)."""
+    if d.get("label"):
+        ids = m.jobs_with_label(d["label"])
+        jobs = m.run(lambda model: [apply(model, job_id) for job_id in ids])
+        return {"jobs": [_describe(m, j) for j in jobs]}
+    return _describe(m, m.run(lambda model: apply(model, d["job"])))
+
+
+# ------------------------------------------------------------------ jobs
+
 def _add_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
     area = m.area_id(d.get("room"))
     owner = _owner(m, d)
@@ -53,27 +86,24 @@ def _add_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str
     job = m.run(lambda model: model.add_job(
         d["name"], d.get("every_days"), area, owner, last, d.get("note"),
         kind=d.get("kind") or "recurring", estimate_minutes=d.get("estimate_minutes"), raised=d.get("raised", True),
-    ))
+        lead_days=d.get("lead_days"), materials=d.get("materials"), stages=d.get("stages"),
+    ), then=lambda job: m.set_job_labels(job["id"], d["labels"]) if d.get("labels") else None)
     return {"job_id": job["id"], **_describe(m, job)}
 
 
 def _update_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
     changes: dict[str, Any] = {}
-    if "name" in d:
-        changes["name"] = d["name"]
-    if "every_days" in d:
-        changes["every_days"] = d["every_days"]
-    if "kind" in d:
-        changes["kind"] = d["kind"]
-    if "estimate_minutes" in d:
-        changes["estimate_minutes"] = d["estimate_minutes"]  # empty clears it
+    for key in ("name", "every_days", "kind", "estimate_minutes", "lead_days", "materials", "stages"):
+        if key in d:
+            changes[key] = d[key]  # an empty estimate, lead time or list clears it
     if "room" in d:
         changes["area_id"] = m.area_id(d["room"])
     if "owner" in d:
         changes["owner"] = _owner(m, d)
     if "note" in d:
         changes["note"] = d["note"] or ""
-    job = m.run(lambda model: model.update_job(d["job"], **changes))
+    job = m.run(lambda model: model.update_job(d["job"], **changes),
+                then=lambda job: m.set_job_labels(job["id"], d["labels"] or []) if "labels" in d else None)
     return _describe(m, job)
 
 
@@ -83,26 +113,51 @@ def _remove_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[
 
 
 def _complete_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    job = m.run(lambda model: model.complete_job(d["job"], by, d.get("minutes")))
-    return _describe(m, job)
+    # BR-STAGE-05: the whole job, whatever stage it's on.
+    return _on_targets(m, d, lambda model, ref: model.complete_job(ref, by, d.get("minutes")))
+
+
+def _complete_stage(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    return _on_targets(m, d, lambda model, ref: model.complete_stage(ref, by))
+
+
+def _set_stages(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    return _on_targets(m, d, lambda model, ref: model.set_stages(ref, d.get("stages") or []))
 
 
 def _raise_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    job = m.run(lambda model: model.raise_job(d["job"]))
-    return _describe(m, job)
+    return _on_targets(m, d, lambda model, ref: model.raise_job(ref))
 
+
+def _skip_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    return _on_targets(m, d, lambda model, ref: model.skip_job(ref))
+
+
+def _snooze_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    return _on_targets(m, d, lambda model, ref: model.snooze_job(ref, d.get("days")))
+
+
+# ------------------------------------------------------------------ sessions
 
 def _session(m: HouseholdManager, session: dict[str, Any] | None) -> dict[str, Any] | None:
     if session is None:
         return None
     d = m.model.describe_session(session)
+    d["room"] = m.area_name(d["area_id"])
     for job in d["jobs"]:
         job["room"] = m.area_name(job.get("area_id"))
     return d
 
 
 def _start_session(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    session = m.run(lambda model: model.start_session(d.get("name"), d.get("available_minutes"), d.get("jobs"), by))
+    sticky = d.get("sticky", False)
+    area = m.area_id(d.get("room")) if d.get("room") else None
+    if d.get("room") and not sticky:
+        raise ServiceValidationError("Only a sticky session has a room. Turn on sticky, or leave the room out")
+    session = m.run(lambda model: model.start_session(
+        d.get("name"), d.get("available_minutes"), d.get("jobs"), by,
+        sticky=sticky, area_id=area, room_name=m.area_name(area),
+    ))
     return _session(m, session)
 
 
@@ -126,97 +181,32 @@ def _set_session_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> 
 
 
 def _end_session(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    return m.run(lambda model: model.end_session(d.get("session"), by))
-
-
-def _set_room(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    if d.get("room"):
-        area = m.area_id(d["room"])
-    else:
-        area = m.model.next_room([a["area_id"] for a in m.areas()])
-        if area is None:
-            raise ServiceValidationError("There are no rooms (areas) in Home Assistant yet")
-    m.run(lambda model: model.set_room(area))
-    return _project(m)
-
-
-def _room(m: HouseholdManager, d: dict[str, Any]) -> str | None:
-    return m.area_id(d["room"]) if d.get("room") else None
-
-
-def _task(m: HouseholdManager, task: dict[str, Any]) -> dict[str, Any]:
-    return {**m.model.describe_room_task(task), "room": m.area_name(task["area_id"])}
-
-
-def _add_room_task(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    task = m.run(lambda model: model.add_room_task(_room(m, d), d["name"], d.get("note")))
-    project = m.model.project
-    return {**_task(m, task), "in_project": bool(project and task["id"] in project["task_ids"])}
-
-
-def _remove_room_task(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    task = m.run(lambda model: model.remove_room_task(d["task"], _room(m, d)))
-    return {"removed": task["name"]}
-
-
-def _rename_room_task(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    if "name" not in d and "note" not in d:
-        raise ServiceValidationError("Give a new name or a note")
-    note = (d["note"] or "") if "note" in d else None
-    return _task(m, m.run(lambda model: model.rename_room_task(d["task"], d.get("name"), _room(m, d), note)))
-
-
-def _select_room_task(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    m.run(lambda model: model.select_task(d["task"], d.get("selected", True)))
-    return _project(m)
-
-
-def _set_room_task(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    m.run(lambda model: model.set_task_done(d["task"], d.get("done", True), by))
-    return _project(m)
-
-
-def _start(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    m.run(lambda model: model.start_project())
-    return _project(m)
-
-
-def _finish(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    """BR-ROOM-04/06: close this room (or skip it) and move on to the next."""
-    record = m.run(lambda model: model.finish_project(by))
-    if d.get("next", True):
-        m.move_to_next_room()
-    return {"finished": _record(m, record), "project": _project(m)}
-
-
-def _describe(m: HouseholdManager, job: dict[str, Any]) -> dict[str, Any]:
-    d = m.model.describe_job(job)
-    return {**d, "room": m.area_name(job.get("area_id"))}
-
-
-def _project(m: HouseholdManager) -> dict[str, Any] | None:
-    p = m.model.describe_project()
-    return {**p, "room": m.area_name(p["area_id"])} if p else None
-
-
-def _record(m: HouseholdManager, record: dict[str, Any]) -> dict[str, Any]:
-    return {**record, "room": m.area_name(record["area_id"])}
+    record = m.run(lambda model: model.end_session(d.get("session"), by))
+    return {**record, "room": m.area_name(record.get("area_id"))}
 
 
 Handler = Callable[[HouseholdManager, dict[str, Any], str | None], dict[str, Any]]
 
-SERVICES: dict[str, tuple[dict, Handler]] = {
+JOB_FIELDS = {
+    vol.Optional("kind"): KIND,
+    vol.Optional("estimate_minutes"): vol.Any(None, "", MINUTES),
+    vol.Optional("lead_days"): LEAD,
+    vol.Optional("materials"): ITEMS,
+    vol.Optional("stages"): ITEMS,
+    vol.Optional("labels"): ITEMS,
+    vol.Optional("owner"): OWNER,
+    vol.Optional("note"): vol.Any(None, cv.string),
+}
+
+SERVICES: dict[str, tuple[dict | vol.Schema, Handler]] = {
     "add_job": (
         {
             vol.Required("name"): cv.string,
-            vol.Optional("kind"): KIND,
             vol.Optional("every_days"): EVERY,  # required for recurring jobs: checked by the model
-            vol.Optional("estimate_minutes"): vol.Any(None, MINUTES),
             vol.Optional("raised"): cv.boolean,
             vol.Optional("room"): cv.string,
-            vol.Optional("owner"): OWNER,
             vol.Optional("last_done"): cv.datetime,
-            vol.Optional("note"): vol.Any(None, cv.string),
+            **JOB_FIELDS,
         },
         _add_job,
     ),
@@ -224,23 +214,26 @@ SERVICES: dict[str, tuple[dict, Handler]] = {
         {
             **JOB,
             vol.Optional("name"): cv.string,
-            vol.Optional("kind"): KIND,
             vol.Optional("every_days"): EVERY,
-            vol.Optional("estimate_minutes"): vol.Any(None, "", MINUTES),
             vol.Optional("room"): vol.Any(None, cv.string),
-            vol.Optional("owner"): OWNER,
-            vol.Optional("note"): vol.Any(None, cv.string),
+            **JOB_FIELDS,
         },
         _update_job,
     ),
     "remove_job": (JOB, _remove_job),
-    "complete_job": ({**JOB, vol.Optional("minutes"): MINUTES}, _complete_job),
-    "raise_job": (JOB, _raise_job),
+    "complete_job": (_targeted({vol.Optional("minutes"): MINUTES}), _complete_job),
+    "complete_stage": (_targeted({}), _complete_stage),
+    "set_stages": (_targeted({vol.Optional("stages"): ITEMS}), _set_stages),
+    "raise_job": (_targeted({}), _raise_job),
+    "skip_job": (_targeted({}), _skip_job),
+    "snooze_job": (_targeted({vol.Optional("days"): SNOOZE}), _snooze_job),
     "start_session": (
         {
             vol.Optional("name"): vol.Any(None, cv.string),
             vol.Optional("available_minutes"): AVAILABLE,
             vol.Optional("jobs"): vol.All(cv.ensure_list, [cv.string]),
+            vol.Optional("sticky", default=False): cv.boolean,
+            vol.Optional("room"): vol.Any(None, cv.string),
         },
         _start_session,
     ),
@@ -255,25 +248,6 @@ SERVICES: dict[str, tuple[dict, Handler]] = {
         _set_session_job,
     ),
     "end_session": (SESSION, _end_session),
-    "set_room": ({vol.Optional("room"): cv.string}, _set_room),
-    "add_room_task": (
-        {vol.Required("name"): cv.string, vol.Optional("room"): cv.string, vol.Optional("note"): vol.Any(None, cv.string)},
-        _add_room_task,
-    ),
-    "remove_room_task": ({vol.Required("task"): cv.string, vol.Optional("room"): cv.string}, _remove_room_task),
-    "rename_room_task": (
-        {
-            vol.Required("task"): cv.string,
-            vol.Optional("name"): cv.string,
-            vol.Optional("note"): vol.Any(None, cv.string),
-            vol.Optional("room"): cv.string,
-        },
-        _rename_room_task,
-    ),
-    "select_room_task": ({vol.Required("task"): cv.string, vol.Optional("selected", default=True): cv.boolean}, _select_room_task),
-    "set_room_task": ({vol.Required("task"): cv.string, vol.Optional("done", default=True): cv.boolean}, _set_room_task),
-    "start_room_project": ({}, _start),
-    "finish_room_project": ({vol.Optional("next", default=True): cv.boolean}, _finish),
 }
 
 
@@ -292,5 +266,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             return call
 
         hass.services.async_register(
-            DOMAIN, name, make(handler), schema=vol.Schema(schema), supports_response=SupportsResponse.OPTIONAL
+            DOMAIN, name, make(handler),
+            schema=schema if isinstance(schema, vol.Schema) or not isinstance(schema, dict) else vol.Schema(schema),
+            supports_response=SupportsResponse.OPTIONAL,
         )

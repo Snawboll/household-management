@@ -24,14 +24,6 @@
           "idle": "Not needed"
         }
       },
-      "room_project": {
-        "name": "Room project",
-        "state": {
-          "none": "No room",
-          "planning": "Planning",
-          "active": "Under way"
-        }
-      },
       "session": {
         "state": {
           "active": "Active"
@@ -46,15 +38,7 @@
         "name": "Done"
       }
     },
-    "select": {
-      "room": {
-        "name": "Room project room"
-      }
-    },
     "todo": {
-      "room_project_list": {
-        "name": "Room project"
-      },
       "session_list": {
         "name": "Session"
       }
@@ -100,6 +84,22 @@
         "note": {
           "name": "Note",
           "description": "Anything worth remembering about it, e.g. which product or where things go. Up to 500 characters."
+        },
+        "lead_days": {
+          "name": "Lead time (days)",
+          "description": "Recurring jobs: fire household_management_job_coming_due this many days before it's due (0 to 60). Empty for none."
+        },
+        "materials": {
+          "name": "Materials",
+          "description": "What the job uses, as plain item names. Stored and shown only; they go out with the coming-due event."
+        },
+        "stages": {
+          "name": "Stages",
+          "description": "Steps in order, e.g. Fill, Put on, Empty (2 to 20, or none). Ticking the last one completes the job."
+        },
+        "labels": {
+          "name": "Labels",
+          "description": "Replaces the labels on the job's device (made if they don't exist). Empty removes them."
         }
       }
     },
@@ -138,6 +138,22 @@
         "note": {
           "name": "Note",
           "description": "Anything worth remembering about it, e.g. which product or where things go. Up to 500 characters."
+        },
+        "lead_days": {
+          "name": "Lead time (days)",
+          "description": "Recurring jobs: fire household_management_job_coming_due this many days before it's due (0 to 60). Empty for none."
+        },
+        "materials": {
+          "name": "Materials",
+          "description": "What the job uses, as plain item names. Stored and shown only; they go out with the coming-due event."
+        },
+        "stages": {
+          "name": "Stages",
+          "description": "Steps in order, e.g. Fill, Put on, Empty (2 to 20, or none). Ticking the last one completes the job."
+        },
+        "labels": {
+          "name": "Labels",
+          "description": "Replaces the labels on the job's device (made if they don't exist). Empty removes them."
         }
       }
     },
@@ -153,132 +169,97 @@
     },
     "complete_job": {
       "name": "Complete job",
-      "description": "Mark a job done now. A recurring job's next due date counts from today; an ad hoc job goes back to not needed.",
+      "description": "Mark a job done now, whatever stage it's on (it goes back to its first stage). With a label, every job with that label.",
       "fields": {
         "job": {
           "name": "Job",
-          "description": "The job's name or id."
+          "description": "The job's name or id. Or give a label instead."
         },
         "minutes": {
           "name": "Minutes taken",
           "description": "How long it took, 1 to 1440 minutes. The last 10 are kept."
+        },
+        "label": {
+          "name": "Label",
+          "description": "Act on every job with this Home Assistant label, instead of naming one job."
+        }
+      }
+    },
+    "complete_stage": {
+      "name": "Complete stage",
+      "description": "Tick a job's current stage and move on to the next. Ticking the last one completes the job. A job without stages is simply completed.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "The job's name or id. Or give a label instead."
+        },
+        "label": {
+          "name": "Label",
+          "description": "Act on every job with this Home Assistant label, instead of naming one job."
+        }
+      }
+    },
+    "set_stages": {
+      "name": "Set stages",
+      "description": "Replace a job's stages. It goes back to the first stage. An empty list removes them.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "The job's name or id. Or give a label instead."
+        },
+        "label": {
+          "name": "Label",
+          "description": "Act on every job with this Home Assistant label, instead of naming one job."
+        },
+        "stages": {
+          "name": "Stages",
+          "description": "Steps in order (2 to 20), or empty for none."
         }
       }
     },
     "raise_job": {
       "name": "Raise job",
-      "description": "Mark an ad hoc job as needed now. Raising one that's already needed moves its raised time to now.",
+      "description": "An ad hoc job needs doing: it becomes needed. Raising one that's already raised does nothing.",
       "fields": {
         "job": {
           "name": "Job",
-          "description": "The ad hoc job's name or id."
+          "description": "The job's name or id. Or give a label instead."
+        },
+        "label": {
+          "name": "Label",
+          "description": "Act on every job with this Home Assistant label, instead of naming one job."
         }
       }
     },
-    "set_room": {
-      "name": "Set room project room",
-      "description": "Plan a room project for a room. Leave the room out for the one done longest ago. Not while a project is under way.",
+    "skip_job": {
+      "name": "Skip job",
+      "description": "Move a recurring job's due date one interval on, without recording it as done.",
       "fields": {
-        "room": {
-          "name": "Room",
-          "description": "The room (area), by name or id."
+        "job": {
+          "name": "Job",
+          "description": "The job's name or id. Or give a label instead."
+        },
+        "label": {
+          "name": "Label",
+          "description": "Act on every job with this Home Assistant label, instead of naming one job."
         }
       }
     },
-    "add_room_task": {
-      "name": "Add room task",
-      "description": "Add a task to a room's list, any time. If that room's project is being planned it's picked too; if it's under way, the task waits for the room's next turn.",
+    "snooze_job": {
+      "name": "Snooze job",
+      "description": "Push a recurring job's due date out a few days.",
       "fields": {
-        "name": {
-          "name": "Task",
-          "description": "The task, e.g. Sort the linen cupboard."
+        "job": {
+          "name": "Job",
+          "description": "The job's name or id. Or give a label instead."
         },
-        "room": {
-          "name": "Room",
-          "description": "The room (area), by name or id. Defaults to the room project's room."
+        "label": {
+          "name": "Label",
+          "description": "Act on every job with this Home Assistant label, instead of naming one job."
         },
-        "note": {
-          "name": "Note",
-          "description": "Anything worth remembering about it, e.g. which product or where things go. Up to 500 characters."
-        }
-      }
-    },
-    "remove_room_task": {
-      "name": "Remove room task",
-      "description": "Delete a task from its room's list. Not while it's part of a room project under way.",
-      "fields": {
-        "task": {
-          "name": "Task",
-          "description": "The task's name or id."
-        },
-        "room": {
-          "name": "Room",
-          "description": "The room (area), by name or id. Defaults to the room project's room."
-        }
-      }
-    },
-    "set_room_task": {
-      "name": "Tick room task",
-      "description": "Tick (or untick) a task of the room project under way.",
-      "fields": {
-        "task": {
-          "name": "Task",
-          "description": "The task's name or id."
-        },
-        "done": {
-          "name": "Done",
-          "description": "Untick with false."
-        }
-      }
-    },
-    "start_room_project": {
-      "name": "Start room project",
-      "description": "Lock the room project's tasks. From here they can only be ticked off.",
-      "fields": {}
-    },
-    "finish_room_project": {
-      "name": "Finish room project",
-      "description": "Finish the room project. Each task done gets its clock reset; tasks not done are logged as not done.",
-      "fields": {
-        "next": {
-          "name": "Next room",
-          "description": "Move on to the room done longest ago (default yes)."
-        }
-      }
-    },
-    "rename_room_task": {
-      "name": "Edit room task",
-      "description": "Reword a task on a room's list, or change its note.",
-      "fields": {
-        "task": {
-          "name": "Task",
-          "description": "The task's name or id."
-        },
-        "name": {
-          "name": "New name",
-          "description": "The new wording (leave out to keep it)."
-        },
-        "room": {
-          "name": "Room",
-          "description": "The room (area), by name or id. Defaults to the room project's room."
-        },
-        "note": {
-          "name": "Note",
-          "description": "Anything worth remembering about it, e.g. which product or where things go. Up to 500 characters."
-        }
-      }
-    },
-    "select_room_task": {
-      "name": "Pick room task",
-      "description": "While planning, pick (or unpick) a task from the room's list for this project.",
-      "fields": {
-        "task": {
-          "name": "Task",
-          "description": "The task's name or id."
-        },
-        "selected": {
-          "name": "Picked",
-          "description": "Unpick with false."
+        "days": {
+          "name": "Days",
+          "description": "1 to 30. 3 if left out."
         }
       }
     },
@@ -288,7 +269,7 @@
       "fields": {
         "name": {
           "name": "Name",
-          "description": "Up to 60 characters. Defaults to the day, e.g. Session Sat 12 Dec."
+          "description": "Up to 60 characters. Defaults to the day, e.g. Session Sat 12 Dec, or for a sticky session the room's name."
         },
         "available_minutes": {
           "name": "Time available (minutes)",
@@ -297,6 +278,14 @@
         "jobs": {
           "name": "Jobs",
           "description": "Jobs to put in it, by name. A job can be in only one open session."
+        },
+        "sticky": {
+          "name": "Sticky",
+          "description": "Belongs to a room and stays open until ended, for a thorough going-over of that room. One per room."
+        },
+        "room": {
+          "name": "Room",
+          "description": "The room of a sticky session. Its name defaults to the room's."
         }
       }
     },
@@ -320,7 +309,7 @@
     },
     "add_to_session": {
       "name": "Add to session",
-      "description": "Put jobs in a session.",
+      "description": "Put jobs in a session. In a sticky session, a name that isn't a job makes a new once-off job in its room.",
       "fields": {
         "job": {
           "name": "Jobs",
@@ -378,6 +367,12 @@
         "adhoc": "Ad hoc",
         "once": "Once-off"
       }
+    }
+  },
+  "issues": {
+    "room_projects_removed": {
+      "title": "Room projects have been replaced by sticky sessions",
+      "description": "Household Management 0.9.0 removed room projects. Each room's tasks are now ad hoc jobs in that room, and a room project in progress became a sticky session.\n\nThese entities are gone: {entities}.\n\nAutomations and scripts that used them: {used_by}.\n\nDashboard cards with `show: rooms` now show sticky sessions. Update anything listed above, then ignore this message."
     }
   }
 }

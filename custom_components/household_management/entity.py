@@ -1,4 +1,5 @@
-"""Entity bases: one device per job (in its room's area), and one for the room project."""
+"""Entity bases: one device per job (in its room's area), the household's own device,
+and one entity pair per open session."""
 
 from __future__ import annotations
 
@@ -65,8 +66,8 @@ class JobEntity(HouseholdEntity):
             self.async_write_ha_state()
 
 
-class ProjectEntity(HouseholdEntity):
-    """Belongs to the household's own device (the room project lives here)."""
+class HouseEntity(HouseholdEntity):
+    """Belongs to the household's own device."""
 
     def __init__(self, manager: HouseholdManager, entry: ConfigEntry, key: str) -> None:
         super().__init__(manager)

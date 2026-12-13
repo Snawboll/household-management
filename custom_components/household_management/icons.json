@@ -11,13 +11,6 @@
           "idle": "mdi:sleep"
         }
       },
-      "room_project": {
-        "default": "mdi:home-search-outline",
-        "state": {
-          "active": "mdi:home-clock-outline",
-          "planning": "mdi:clipboard-list-outline"
-        }
-      },
       "session": {
         "default": "mdi:clipboard-list-outline"
       },
@@ -30,15 +23,7 @@
         "default": "mdi:check"
       }
     },
-    "select": {
-      "room": {
-        "default": "mdi:floor-plan"
-      }
-    },
     "todo": {
-      "room_project_list": {
-        "default": "mdi:format-list-checks"
-      },
       "session_list": {
         "default": "mdi:clipboard-check-outline"
       }
@@ -60,30 +45,6 @@
     "raise_job": {
       "service": "mdi:hand-back-right-outline"
     },
-    "set_room": {
-      "service": "mdi:floor-plan"
-    },
-    "add_room_task": {
-      "service": "mdi:plus"
-    },
-    "remove_room_task": {
-      "service": "mdi:delete"
-    },
-    "set_room_task": {
-      "service": "mdi:checkbox-marked-outline"
-    },
-    "start_room_project": {
-      "service": "mdi:play"
-    },
-    "finish_room_project": {
-      "service": "mdi:flag-checkered"
-    },
-    "rename_room_task": {
-      "service": "mdi:pencil"
-    },
-    "select_room_task": {
-      "service": "mdi:checkbox-marked-outline"
-    },
     "start_session": {
       "service": "mdi:clipboard-plus-outline"
     },
@@ -101,6 +62,18 @@
     },
     "end_session": {
       "service": "mdi:flag-checkered"
+    },
+    "complete_stage": {
+      "service": "mdi:debug-step-over"
+    },
+    "set_stages": {
+      "service": "mdi:format-list-numbered"
+    },
+    "skip_job": {
+      "service": "mdi:skip-next"
+    },
+    "snooze_job": {
+      "service": "mdi:alarm-snooze"
     }
   }
 }

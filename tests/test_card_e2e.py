@@ -41,19 +41,20 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
     reg = ar.async_get(hass)
     for room in ("Kitchen", "Lounge", "Main bedroom", "Bathroom"):
         reg.async_create(room)
-    hass.states.async_set("person.kelsie", "home", {"friendly_name": "Kelsie"})
-    hass.states.async_set("person.elijah", "home", {"friendly_name": "Elijah"})
+    hass.states.async_set("person.alex", "home", {"friendly_name": "Alex"})
+    hass.states.async_set("person.sam", "home", {"friendly_name": "Sam"})
     now = dt_util.now()
     for name, every, room, owner, ago in (
-        ("Change the sheets", 7, "Main bedroom", "person.kelsie", 8),
+        ("Change the sheets", 7, "Main bedroom", "person.alex", 8),
         ("Wipe out the fridge", 7, "Kitchen", None, 5),
-        ("Clean the shower screen", 14, "Bathroom", "person.elijah", 13),
+        ("Clean the shower screen", 14, "Bathroom", "person.sam", 13),
         ("Clear the gutters", 90, None, None, 10),
         ("<b>Hack</b>", 30, None, None, 1),
     ):
         await hass.services.async_call(DOMAIN, "add_job", {
             "name": name, "every_days": every, **({"room": room} if room else {}),
             **({"owner": owner} if owner else {}), "last_done": (now - timedelta(days=ago)).isoformat(),
+            **({"labels": ["Weekly"]} if name == "Wipe out the fridge" else {}),
         }, blocking=True)
     await hass.async_block_till_done()
 
@@ -80,17 +81,22 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
     windows = hass.states.get("sensor.clean_the_windows")
     assert windows.state == "needed" and windows.attributes["kind"] == "adhoc" and windows.attributes["every_days"] is None
     assert windows.attributes["estimate_minutes"] == 45 and windows.attributes["last_done"] and windows.attributes["room"] == "Lounge"
-    finished = hass.states.get("sensor.household_room_project")
-    assert finished.state == "planning" and finished.attributes["room"] != "Lounge"  # moved on
+    # Stages, materials, lead time, skip and snooze, from the card.
+    washing = hass.states.get("sensor.do_the_washing").attributes
+    assert washing["stages"] == ["Fill", "Put on", "Empty"] and washing["stage_name"] == "Put on"
+    assert washing["materials"] == ["Detergent", "Pegs"]
+    gutters = hass.states.get("sensor.clear_the_gutters").attributes
+    assert gutters["lead_days"] == 7 and gutters["due_override"]
+    assert hass.states.get("sensor.wipe_out_the_fridge").attributes["due_override"]
+    assert hass.states.get("sensor.clean_the_windows") is not None  # one tap on Delete only asks
     model = hass.config_entries.async_entries(DOMAIN)[0].runtime_data.model
-    assert model.data["room_log"][-1]["not_done"] == ["Wash the couch cushion covers"]
-    lounge = {t["name"]: t for t in model.room_tasks if model.find_room_task(t["id"])}
-    assert lounge["Wipe the skirting boards"]["last_done"] and lounge["Wash the couch cushion covers"]["last_done"] is None
-    assert {"Dust the shelves", "Clean the windows", "Clean the oven"} <= set(lounge)
     # Sessions and once-off jobs, from the card.
     log = model.data["session_log"][-1]
     assert log["name"] == "Saturday morning" and [d["name"] for d in log["done"]] == ["Vacuum the couch"]
     assert log["not_done"] == ["Clean the windows"] and log["available_minutes"] == 60
-    assert len(model.sessions) == 1 and next(iter(model.sessions.values()))["available_minutes"] is None
+    plain, room = sorted(model.sessions.values(), key=lambda x: x["sticky"])
+    assert plain["available_minutes"] is None and room["sticky"] and room["name"] == "Lounge"
+    mirror = hass.states.get("sensor.hang_the_mirror")
+    assert mirror.state == "done" and mirror.attributes["kind"] == "once" and mirror.attributes["room"] == "Lounge"
     gate = hass.states.get("sensor.fix_the_gate")
-    assert gate.state == "done" and gate.attributes["kind"] == "once" and gate.attributes["owner"] == "person.kelsie"
+    assert gate.state == "done" and gate.attributes["kind"] == "once" and gate.attributes["owner"] == "person.alex"

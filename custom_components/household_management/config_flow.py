@@ -12,7 +12,7 @@ from .const import CONF_NAME, DOMAIN
 
 
 class HouseholdManagementConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Set up household jobs and room projects."""
+    """Set up household jobs and sessions."""
 
     VERSION = 1
 

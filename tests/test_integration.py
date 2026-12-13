@@ -37,18 +37,18 @@ async def rooms(hass):
 
 @pytest.fixture
 async def people(hass, hass_admin_user):
-    hass.states.async_set("person.elijah", "home", {"friendly_name": "Elijah", "user_id": hass_admin_user.id})
-    hass.states.async_set("person.kelsie", "home", {"friendly_name": "Kelsie", "user_id": "kelsie-user"})
+    hass.states.async_set("person.sam", "home", {"friendly_name": "Sam", "user_id": hass_admin_user.id})
+    hass.states.async_set("person.alex", "home", {"friendly_name": "Alex", "user_id": "alex-user"})
     return hass_admin_user
 
 
 async def test_job_is_a_device_in_its_room(hass, entry, rooms, people):  # BR-JOB-01..04
     r = await call(hass, "add_job", response=True, name="Wipe out the fridge", every_days=7,
-                   room="Kitchen", owner="person.kelsie", note="Bin the old jars too")
+                   room="Kitchen", owner="person.alex", note="Bin the old jars too")
     await hass.async_block_till_done()
     assert r["status"] == "due" and r["room"] == "Kitchen"
     state = hass.states.get("sensor.wipe_out_the_fridge")
-    assert state.state == "due" and state.attributes["owner"] == "person.kelsie" and state.attributes["note"] == "Bin the old jars too"
+    assert state.state == "due" and state.attributes["owner"] == "person.alex" and state.attributes["note"] == "Bin the old jars too"
     assert state.attributes["room"] == "Kitchen"
     ent = er.async_get(hass).async_get("sensor.wipe_out_the_fridge")
     device = dr.async_get(hass).async_get(ent.device_id)
@@ -59,8 +59,8 @@ async def test_job_is_a_device_in_its_room(hass, entry, rooms, people):  # BR-JO
     await hass.services.async_call("button", "press", {"entity_id": "button.wipe_out_the_fridge_done"},
                                    blocking=True, context=Context(user_id=people.id))
     state = hass.states.get("sensor.wipe_out_the_fridge")
-    assert state.state == "done" and state.attributes["last_done_by"] == "person.elijah"
-    assert state.attributes["days_until_due"] == 7 and done[-1].data["by"] == "person.elijah"
+    assert state.state == "done" and state.attributes["last_done_by"] == "person.sam"
+    assert state.attributes["days_until_due"] == 7 and done[-1].data["by"] == "person.sam"
 
     # Moving the device to another area in HA moves the job.
     dr.async_get(hass).async_update_device(device.id, area_id=rooms["Lounge"])
@@ -100,52 +100,6 @@ async def test_due_status_changes_at_midnight(hass, sydney, entry, freezer):
     assert hass.states.get("sensor.change_the_sheets").state == "due"
 
 
-async def test_room_project_through_todo_and_select(hass, entry, rooms, people):  # BR-ROOM-*
-    assert hass.states.get("sensor.household_room_project").state == "none"
-    # Any room's list can be added to at any time.
-    await call(hass, "add_room_task", name="Clean the oven", room="Kitchen")
-    await hass.services.async_call("select", "select_option",
-                                   {"entity_id": "select.household_room_project_room", "option": "Lounge"}, blocking=True)
-    # Adding through the to-do list while planning adds to the Lounge's list and picks it.
-    for item in ("Wipe the skirting boards", "Sort the cupboard"):
-        await hass.services.async_call("todo", "add_item", {"entity_id": "todo.household_room_project", "item": item}, blocking=True)
-    await call(hass, "add_room_task", name="Wash the cushion covers")  # the project's room by default
-    await call(hass, "select_room_task", task="Wash the cushion covers", selected=False)
-    await call(hass, "start_room_project")
-    await hass.async_block_till_done()
-    state = hass.states.get("sensor.household_room_project")
-    assert state.state == "active" and state.attributes["room"] == "Lounge" and state.attributes["total"] == 2
-    assert state.attributes["days_since_start"] == 0 and "deadline" not in state.attributes
-    assert hass.states.get("todo.household_room_project").state == "2"
-    # Under way: what's in it can't change; new tasks wait for next time.
-    r = await call(hass, "add_room_task", response=True, name="Clean the windows")
-    assert r["in_project"] is False and r["room"] == "Lounge"
-    with pytest.raises(ServiceValidationError, match="under way"):
-        await call(hass, "select_room_task", task="Wash the cushion covers")
-    with pytest.raises(ServiceValidationError, match="Finish it"):
-        await call(hass, "set_room", room="Kitchen")
-
-    finished = async_capture_events(hass, f"{DOMAIN}_room_finished")
-    await hass.services.async_call("todo", "update_item", {"entity_id": "todo.household_room_project",
-                                   "item": "Wipe the skirting boards", "status": "completed"},
-                                   blocking=True, context=Context(user_id=people.id))
-    await hass.async_block_till_done()
-    assert not finished  # ticking doesn't move on by itself
-    await call(hass, "rename_room_task", task="Sort the cupboard", name="Sort the TV cupboard")
-    await call(hass, "rename_room_task", task="Sort the TV cupboard", note="Cables go in the blue box")
-    items = await hass.services.async_call("todo", "get_items", {"entity_id": "todo.household_room_project"},
-                                           blocking=True, return_response=True)
-    tv = next(i for i in items["todo.household_room_project"]["items"] if i["summary"] == "Sort the TV cupboard")
-    assert tv["description"] == "Cables go in the blue box"
-    r = await call(hass, "finish_room_project", response=True)
-    assert finished[-1].data["done"] == ["Wipe the skirting boards"]
-    assert r["finished"]["not_done"] == ["Sort the TV cupboard"] and r["finished"]["room"] == "Lounge"
-    # It moves on to the room done longest ago (never done first, in name order).
-    state = hass.states.get("sensor.household_room_project")
-    assert state.state == "planning" and state.attributes["room"] == "Kitchen"
-    assert r["project"]["tasks"] == []  # nothing picked yet; the Kitchen's list is there to pick from
-
-
 async def test_websocket_snapshot(hass, entry, rooms, people, hass_ws_client):
     await call(hass, "add_job", name="Gutters", every_days=90, room=rooms["Lounge"])
     ws = await hass_ws_client(hass)
@@ -154,13 +108,8 @@ async def test_websocket_snapshot(hass, entry, rooms, people, hass_ws_client):
     event = (await ws.receive_json())["event"]
     assert event["jobs"][0]["name"] == "Gutters" and event["jobs"][0]["room"] == "Lounge"
     assert [a["name"] for a in event["areas"]] == ["Kitchen", "Lounge", "Study"]
-    assert event["next_room"]["room"] == "Kitchen"
-    assert event["room_log"] == []
-    await call(hass, "add_room_task", name="Sort the linen", room="Study")
-    event = (await ws.receive_json())["event"]
-    study = next(r for r in event["rooms"] if r["name"] == "Study")
-    assert [t["name"] for t in study["tasks"]] == ["Sort the linen"] and study["last_project"] is None
-    assert {p["entity_id"] for p in event["people"]} == {"person.elijah", "person.kelsie"}
+    assert "project" not in event and "rooms" not in event
+    assert {p["entity_id"] for p in event["people"]} == {"person.sam", "person.alex"}
 
 
 async def test_jobs_survive_a_reload(hass, entry, rooms):
@@ -211,23 +160,30 @@ async def test_0_4_0_storage_migrates_with_no_loss(hass, hass_storage, freezer):
         assert ent_reg.async_get(f"button.{slug}_done").unique_id == f"{entry_id}_job_{job['id']}_done"
     sheets = hass.states.get("sensor.change_the_sheets").attributes
     assert sheets["note"] == "Spare set in the linen cupboard" and sheets["room"] == "Main bedroom"
-    assert sheets["every_days"] == 7 and sheets["owner"] == "person.kelsie"
+    assert sheets["every_days"] == 7 and sheets["owner"] == "person.alex"
+    assert hass.states.get("sensor.household_session_bathroom").attributes["sticky"] is True
 
-    # Saved as minor version 2 with nothing lost: every old field is still there, unchanged.
+    # Saved as minor version 3 with nothing lost: every old field is still there, unchanged.
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     saved = hass_storage[stored["key"]]
-    assert (saved["version"], saved["minor_version"]) == (1, 2)
+    assert (saved["version"], saved["minor_version"]) == (1, 3)
     new = saved["data"]
-    for before, after in zip(old["jobs"], new["jobs"], strict=True):
+    for before, after in zip(old["jobs"], new["jobs"][:len(old["jobs"])], strict=True):
         assert {k: after[k] for k in before} == before
         assert (after["kind"], after["estimate_minutes"], after["durations"], after["timer"], after["raised"]) == (
             "recurring", None, [], None, None)
-    for key in ("project", "room_tasks", "room_history", "room_log"):
-        assert new[key] == old[key], key
-    assert new["sessions"] == {} and new["session_log"] == []
+    # Room projects (NFR-04): the old data is kept as it was, and each room task is now a job.
+    for key in ("project", "room_tasks", "room_history"):
+        assert new["legacy_rooms"][key] == old[key], key
+    assert new["room_log"] == old["room_log"]
+    assert {j["name"] for j in new["jobs"][len(old["jobs"]):]} == {t["name"] for t in old["room_tasks"]}
+    # The planning project became a sticky session for its room (BR-SES-14).
+    (session,) = new["sessions"].values()
+    assert session["sticky"] and session["area_id"] == old["project"]["area_id"] and session["name"] == "Bathroom"
+    assert new["session_log"] == []
 
-    # Round trip: loading what 0.5.0 saved gives the same data back.
+    # Round trip: loading what 0.9.0 saved gives the same data back.
     snapshot = copy.deepcopy(new)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -252,7 +208,7 @@ async def test_adhoc_jobs_through_actions(hass, entry, rooms, people):  # BR-ADH
     r = await call(hass, "complete_job", response=True, job="Clean the windows", minutes=50,
                    context=Context(user_id=people.id))
     assert r["status"] == "idle" and r["durations"][-1]["minutes"] == 50
-    assert done[-1].data["kind"] == "adhoc" and done[-1].data["minutes"] == 50 and done[-1].data["by"] == "person.elijah"
+    assert done[-1].data["kind"] == "adhoc" and done[-1].data["minutes"] == 50 and done[-1].data["by"] == "person.sam"
     assert hass.states.get("sensor.clean_the_windows").state == "idle"
     await call(hass, "raise_job", job="Clean the windows")
     assert hass.states.get("sensor.clean_the_windows").state == "needed"
@@ -308,7 +264,7 @@ async def test_session_entities_actions_and_end(hass, sydney, entry, rooms, peop
     r = await call(hass, "start_session", response=True, jobs=["Vacuum", "Dust"], available_minutes=60,
                    context=Context(user_id=people.id))
     await hass.async_block_till_done()
-    assert r["name"] == "Session Thu 3 Dec" and r["started_by"] == "person.elijah" and r["total"] == 2
+    assert r["name"] == "Session Thu 3 Dec" and r["started_by"] == "person.sam" and r["total"] == 2
     state = hass.states.get("sensor.household_session_thu_3_dec")
     assert state.state == "active" and state.attributes["planned_minutes"] == 30
     assert state.attributes["unknown_count"] == 1 and state.attributes["remaining_minutes"] == 30
@@ -321,7 +277,7 @@ async def test_session_entities_actions_and_end(hass, sydney, entry, rooms, peop
     await hass.services.async_call("todo", "update_item", {"entity_id": todo, "item": "Vacuum", "status": "completed"},
                                    blocking=True, context=Context(user_id=people.id))
     assert hass.states.get("sensor.vacuum").state == "done"
-    assert hass.states.get("sensor.vacuum").attributes["last_done_by"] == "person.elijah"
+    assert hass.states.get("sensor.vacuum").attributes["last_done_by"] == "person.sam"
     await hass.services.async_call("todo", "update_item", {"entity_id": todo, "item": "Vacuum", "status": "needs_action"},
                                    blocking=True)
     assert hass.states.get("sensor.vacuum").state == "due"  # unticked: back as it was
@@ -402,3 +358,200 @@ async def test_snapshot_has_sessions_and_pick_groups(hass, entry, rooms, people,
     snap = (await ws.receive_json())["event"]
     assert snap["sessions"][0]["name"] == "Sat" and snap["sessions"][0]["jobs"][0]["room"] == "Lounge"
     assert snap["pick_groups"][0]["room"] == "Lounge" and snap["jobs"][0]["session"] == "Sat"
+
+
+# ===================================================================== 0.9.0
+
+FIXTURE_060 = Path(__file__).parent / "fixtures" / "storage_0_6_0.json"
+
+
+async def test_0_6_0_room_projects_become_jobs_and_a_sticky_session(hass, hass_storage, freezer):  # NFR-04
+    """Storage written by 0.6.0: room tasks become ad hoc jobs, the project a sticky session,
+    the old room entities go with a repair issue, and the rest is untouched."""
+    from homeassistant.helpers import issue_registry as ir
+
+    await hass.config.async_set_time_zone("Australia/Sydney")
+    freezer.move_to("2026-12-13 09:00:00+11:00")
+    stored = json.loads(FIXTURE_060.read_text())
+    entry_id = stored["key"].split(".", 1)[1]
+    old = copy.deepcopy(stored["data"])
+    hass_storage[stored["key"]] = stored
+    reg = ar.async_get(hass)
+    for name in ("Kitchen", "Lounge", "Main bedroom"):
+        reg.async_create(name)
+    ent_reg = er.async_get(hass)
+    for platform, key in (("sensor", "room_project"), ("select", "room"), ("todo", "room_project_list")):
+        ent_reg.async_get_or_create(platform, DOMAIN, f"{entry_id}_{key}")
+    entry = MockConfigEntry(domain=DOMAIN, title="Household", data={"name": "Household"}, unique_id="household",
+                            entry_id=entry_id)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    for platform, key in (("sensor", "room_project"), ("select", "room"), ("todo", "room_project_list")):
+        assert ent_reg.async_get_entity_id(platform, DOMAIN, f"{entry_id}_{key}") is None
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, "room_projects_removed")
+    assert issue is not None and issue.translation_placeholders["used_by"] == "none found"
+
+    # Old jobs and the old session are as they were.
+    for job in old["jobs"]:
+        assert hass.states.get(f"sensor.{job['name'].lower().replace(' ', '_')}") is not None
+    assert hass.states.get("sensor.household_session_saturday").state == "active"
+    # Room tasks are now idle ad hoc jobs in their rooms, keeping their notes.
+    oven = hass.states.get("sensor.clean_the_oven")
+    assert oven.state == "idle" and oven.attributes["kind"] == "adhoc" and oven.attributes["room"] == "Kitchen"
+    assert oven.attributes["note"] == next(t["note"] for t in old["room_tasks"] if t["name"] == "Clean the oven")
+    # The planning project is now the room's sticky session, holding its picked task.
+    sticky = hass.states.get("sensor.household_session_main_bedroom")
+    assert sticky.attributes["sticky"] is True and sticky.attributes["room"] == "Main bedroom"
+    assert hass.states.get("todo.household_session_main_bedroom").state == "1"
+    wardrobe = hass.states.get("sensor.sort_the_wardrobe")
+    assert wardrobe.state == "needed" and wardrobe.attributes["session"] == "Main bedroom"
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    saved = hass_storage[stored["key"]]
+    assert saved["minor_version"] == 3
+    assert saved["data"]["legacy_rooms"]["room_tasks"] == old["room_tasks"]
+    assert saved["data"]["legacy_rooms"]["project"] == old["project"]
+
+
+async def test_labels_through_actions_and_on_events(hass, sydney, entry, rooms, people):  # BR-LABEL, AT-30..32
+    r = await call(hass, "add_job", response=True, name="Water the plants", every_days=3, room="Lounge",
+                   labels="Garden, Weekly", materials="Plant food, Watering can")
+    await hass.async_block_till_done()
+    assert set(r["labels"]) == {"garden", "weekly"} and r["materials"] == ["Plant food", "Watering can"]
+    await call(hass, "add_job", name="Mow the lawn", every_days=14, labels="garden")
+    await call(hass, "add_job", name="Dust", every_days=7)
+    state = hass.states.get("sensor.water_the_plants").attributes
+    assert set(state["labels"]) == {"garden", "weekly"} and state["materials"] == ["Plant food", "Watering can"]
+
+    # A label added in HA's own UI to the job's entity counts too.
+    ent_reg = er.async_get(hass)
+    from homeassistant.helpers import label_registry as lr
+    other = lr.async_get(hass).async_create("Outside")
+    ent_reg.async_update_entity("sensor.dust", labels={other.label_id})
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.dust").attributes["labels"] == ["outside"]
+
+    events = async_capture_events(hass, f"{DOMAIN}_job_done")
+    r = await call(hass, "complete_job", response=True, label="Garden")
+    await hass.async_block_till_done()
+    assert {j["name"] for j in r["jobs"]} == {"Water the plants", "Mow the lawn"}
+    assert len(events) == 2
+    plants = next(e for e in events if e.data["name"] == "Water the plants")
+    assert set(plants.data["labels"]) == {"garden", "weekly"} and plants.data["room"] == "Lounge"
+
+    with pytest.raises(ServiceValidationError, match="no label called 'Nope'"):
+        await call(hass, "complete_job", label="Nope")
+    lr.async_get(hass).async_create("Spare")
+    with pytest.raises(ServiceValidationError, match="No job has the label"):
+        await call(hass, "complete_job", label="Spare")
+    with pytest.raises(vol.Invalid):
+        await call(hass, "complete_job", job="Dust", label="garden")
+    with pytest.raises(vol.Invalid):
+        await call(hass, "complete_job")
+
+    await call(hass, "update_job", job="Water the plants", labels=[])
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.water_the_plants").attributes["labels"] == []
+
+
+async def test_coming_due_fires_once_with_labels(hass, sydney, entry, freezer):  # BR-DUE, AT-27
+    events = async_capture_events(hass, f"{DOMAIN}_job_coming_due")
+    await call(hass, "add_job", name="Pay the rates", every_days=90, lead_days=7, labels="bills",
+               last_done="2026-09-10T09:00:00+10:00", materials=["Card"])
+    await hass.async_block_till_done()
+    assert len(events) == 1  # due 9 Dec: within 7 days
+    data = events[0].data
+    assert data["name"] == "Pay the rates" and data["days_until_due"] == 6 and data["labels"] == ["bills"]
+    assert data["materials"] == ["Card"] and data["lead_days"] == 7
+    freezer.move_to("2026-12-04 00:00:06+11:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(events) == 1  # once per due date
+    await call(hass, "add_job", name="Later", every_days=90, lead_days=3, last_done="2026-11-30T09:00:00+11:00")
+    await hass.async_block_till_done()
+    assert len(events) == 1
+
+
+async def test_skip_and_snooze_through_actions(hass, sydney, entry):  # BR-SKIP, AT-35..38
+    await call(hass, "add_job", name="Clean the filter", every_days=30, last_done="2026-11-01T09:00:00+11:00")
+    await hass.async_block_till_done()
+    skipped = async_capture_events(hass, f"{DOMAIN}_job_skipped")
+    snoozed = async_capture_events(hass, f"{DOMAIN}_job_snoozed")
+    r = await call(hass, "snooze_job", response=True, job="Clean the filter")
+    await hass.async_block_till_done()
+    assert r["next_due"] == "2026-12-06" and snoozed[0].data["next_due"] == "2026-12-06"
+    assert hass.states.get("sensor.clean_the_filter").attributes["due_override"] == "2026-12-06"
+    r = await call(hass, "skip_job", response=True, job="Clean the filter")
+    await hass.async_block_till_done()
+    assert r["next_due"] == "2027-01-05" and skipped[0].data["next_due"] == "2027-01-05"
+    assert hass.states.get("sensor.clean_the_filter").attributes["last_done"].startswith("2026-11-01")
+    await call(hass, "add_job", name="Fix the tap", kind="once")
+    with pytest.raises(ServiceValidationError, match="Only recurring"):
+        await call(hass, "skip_job", job="Fix the tap")
+    await call(hass, "complete_job", job="Clean the filter")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.clean_the_filter").attributes["due_override"] is None
+
+
+async def test_stages_through_button_and_actions(hass, sydney, entry, people):  # BR-STAGE, AT-39..42
+    await call(hass, "add_job", name="Washing", every_days=3, stages=["Fill", "Put on", "Empty"])
+    await hass.async_block_till_done()
+    attrs = hass.states.get("sensor.washing").attributes
+    assert (attrs["stage_name"], attrs["stage_number"], attrs["stage_count"]) == ("Fill", 1, 3)
+    stage_events = async_capture_events(hass, f"{DOMAIN}_stage_done")
+    done_events = async_capture_events(hass, f"{DOMAIN}_job_done")
+    await hass.services.async_call("button", "press", {"entity_id": "button.washing_done"}, blocking=True,
+                                   context=Context(user_id=people.id))
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.washing").attributes["stage_name"] == "Put on"
+    assert stage_events[0].data["stage"] == "Fill" and stage_events[0].data["by"] == "person.sam"
+    assert hass.states.get("sensor.washing").state == "due"
+    await call(hass, "complete_stage", job="Washing")
+    await call(hass, "complete_stage", job="Washing")
+    await hass.async_block_till_done()
+    assert len(done_events) == 1 and hass.states.get("sensor.washing").state == "done"
+    assert hass.states.get("sensor.washing").attributes["stage_name"] == "Fill"
+
+    # Stages replaced by an action, e.g. from an automation; too few is refused.
+    await call(hass, "set_stages", job="Washing", stages=["Sort", "Wash"])
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.washing").attributes["stages"] == ["Sort", "Wash"]
+    with pytest.raises(ServiceValidationError):
+        await call(hass, "set_stages", job="Washing", stages=["Only one"])
+    await call(hass, "set_stages", job="Washing", stages=[])
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.washing").attributes["stages"] == []
+
+
+async def test_sticky_session_through_actions_and_todo(hass, sydney, entry, rooms, people, freezer):  # BR-SES-12..17
+    with pytest.raises(ServiceValidationError, match="needs a room"):
+        await call(hass, "start_session", sticky=True)
+    with pytest.raises(ServiceValidationError):
+        await call(hass, "start_session", room="Study")
+    r = await call(hass, "start_session", response=True, sticky=True, room="Study")
+    await hass.async_block_till_done()
+    assert r["name"] == "Study" and r["sticky"] is True
+    with pytest.raises(ServiceValidationError, match="already has a sticky session"):
+        await call(hass, "start_session", sticky=True, room="Study")
+
+    # Typing a new name into its list makes a once-off job in the room.
+    todo = "todo.household_session_study"
+    await hass.services.async_call("todo", "add_item", {"entity_id": todo, "item": "Hang the shelf"}, blocking=True)
+    await hass.async_block_till_done()
+    shelf = hass.states.get("sensor.hang_the_shelf")
+    assert shelf.attributes["kind"] == "once" and shelf.attributes["room"] == "Study"
+    assert hass.states.get(todo).state == "1"
+
+    # It is never ended for being old.
+    freezer.move_to("2026-12-10 09:00:00+11:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.household_session_study") is not None
+
+    ended = async_capture_events(hass, f"{DOMAIN}_session_ended")
+    r = await call(hass, "end_session", response=True, session="Study")
+    await hass.async_block_till_done()
+    assert r["room"] == "Study" and ended[0].data["sticky"] is True and ended[0].data["room"] == "Study"
