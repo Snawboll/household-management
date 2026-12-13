@@ -167,7 +167,7 @@ async def test_0_4_0_storage_migrates_with_no_loss(hass, hass_storage, freezer):
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     saved = hass_storage[stored["key"]]
-    assert (saved["version"], saved["minor_version"]) == (1, 3)
+    assert (saved["version"], saved["minor_version"]) == (1, 4)
     new = saved["data"]
     for before, after in zip(old["jobs"], new["jobs"][:len(old["jobs"])], strict=True):
         assert {k: after[k] for k in before} == before
@@ -411,7 +411,7 @@ async def test_0_6_0_room_projects_become_jobs_and_a_sticky_session(hass, hass_s
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     saved = hass_storage[stored["key"]]
-    assert saved["minor_version"] == 3
+    assert saved["minor_version"] == 4
     assert saved["data"]["legacy_rooms"]["room_tasks"] == old["room_tasks"]
     assert saved["data"]["legacy_rooms"]["project"] == old["project"]
 
@@ -508,7 +508,7 @@ async def test_stages_through_button_and_actions(hass, sydney, entry, people):  
     await hass.async_block_till_done()
     assert hass.states.get("sensor.washing").attributes["stage_name"] == "Put on"
     assert stage_events[0].data["stage"] == "Fill" and stage_events[0].data["by"] == "person.sam"
-    assert hass.states.get("sensor.washing").state == "due"
+    assert hass.states.get("sensor.washing").state == "in_progress"  # BR-STAGE-09
     await call(hass, "complete_stage", job="Washing")
     await call(hass, "complete_stage", job="Washing")
     await hass.async_block_till_done()
@@ -589,3 +589,25 @@ async def test_renaming_an_entity_id_keeps_the_jobs_new_name(hass, entry, rooms)
     assert device.name == "Clean the shower"
     assert hass.states.get("sensor.clean_the_shower").attributes["friendly_name"] == "Clean the shower"
     assert hass.states.get("button.clean_shower_and_screen_done").attributes["friendly_name"] == "Clean the shower Done"
+
+
+async def test_stage_checklist_actions(hass, sydney, entry):  # BR-STAGE-08..11
+    """Tick ahead to a stage, untick back, reopen a finished round; waits show on the sensor."""
+    await call(hass, "add_job", name="Chopping board", every_days=90, stages=["Sand", "Oil +1d", "Buff +2h"])
+    await hass.async_block_till_done()
+    attrs = hass.states.get("sensor.chopping_board").attributes
+    assert attrs["stages"] == ["Sand", "Oil", "Buff"] and attrs["stage_waits"] == [0, 24, 2]
+    await call(hass, "complete_stage", job="Chopping board")
+    await hass.async_block_till_done()
+    state = hass.states.get("sensor.chopping_board")
+    assert state.state == "in_progress" and state.attributes["stage_ready_at"] and state.attributes["round_started"]
+    await call(hass, "complete_stage", job="Chopping board", stage="Buff")  # ticks Oil and Buff: done
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.chopping_board").state == "done"
+    reply = await hass.services.async_call(DOMAIN, "untick_stage", {"job": "Chopping board", "stage": 2},
+                                           blocking=True, return_response=True)
+    assert reply["stage_name"] == "Oil" and reply["status"] == "in_progress"
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.chopping_board").state == "in_progress"
+    with pytest.raises(ServiceValidationError, match="isn't ticked"):
+        await call(hass, "untick_stage", job="Chopping board", stage="Buff")

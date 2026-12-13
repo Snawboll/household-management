@@ -13,7 +13,10 @@ A Home Assistant integration for keeping a house ticking over, built around two 
   A **sticky** session belongs to a room and stays open until you end it: a place to collect that
   room's jobs (a bedroom makeover, say). Type a new task into it and it becomes a once-off job there.
 - **Stages and materials.** A job can have ordered stages (Fill, Put on, Empty): the Done button ticks
-  the current stage, and the last one completes the job. A job can also list the materials it needs.
+  the current stage, and the last one completes the job. Once started, a job is *in progress* rather
+  than overdue, and its next due date counts from when it started. Tap the stage on the card for a
+  checklist: tick ahead, or untick to step back (even just after the last stage finished it). A stage
+  can wait on the one before, e.g. "Oil +1d". A job can also list the materials it needs.
 - **Skip and snooze.** Skip moves a recurring job's due date one interval on without recording it as
   done; snooze pushes this due date out a few days (3 by default).
 - **Hooks for automations.** The integration never calls other integrations. Instead it fires events,
@@ -31,7 +34,7 @@ Rooms are your Home Assistant **areas**.
 | Entity | What it is |
 |---|---|
 | A device per job, in its room's area | Move the device to another area to move the job |
-| `sensor.<job>` | `due`, `soon` or `done` (recurring), `needed` or `idle` (ad hoc), `needed` or `done` (once-off), with `kind`, `next_due`, `days_until_due`, `every_days` (these three null unless recurring), `estimate_minutes`, `raised`, `session`, `last_done`, `last_done_by`, `owner`, `room`, `note`, `labels`, `lead_days`, `due_override`, `materials`, `stages`, `stage_name`, `stage_number`, `stage_count` |
+| `sensor.<job>` | `due`, `soon` or `done` (recurring), `needed` or `idle` (ad hoc), `needed` or `done` (once-off), or `in_progress` once a staged job is started, with `kind`, `next_due`, `days_until_due`, `every_days` (these three null unless recurring), `estimate_minutes`, `raised`, `session`, `last_done`, `last_done_by`, `owner`, `room`, `note`, `labels`, `lead_days`, `due_override`, `materials`, `stages`, `stage_name`, `stage_number`, `stage_count`, `stage_waits`, `stage_ready_at`, `round_started` |
 | `button.<job>_done` | Marks the job done now (or, with stages, ticks the current stage), recording who pressed it |
 | `sensor.household_sessions` | How many sessions are open |
 | `sensor.household_session_<name>` | One open session: `active`, with planned, done and remaining minutes, `sticky` and `room`. Goes when the session ends |
@@ -41,7 +44,8 @@ Events (all start `household_management_`): `job_done`, `stage_done`, `job_comin
 `job_snoozed` and `session_ended`. Every event about a job carries its `job_id`, `name`, `room` and `labels`.
 
 Actions: `add_job`, `update_job` (both take `labels`, `materials`, `stages` and `lead_days`), `remove_job`,
-`complete_job`, `complete_stage`, `set_stages`, `raise_job`, `skip_job`, `snooze_job`, `start_session`
+`complete_job`, `complete_stage` (optionally up to a given `stage`), `untick_stage`, `set_stages`, `raise_job`,
+`skip_job`, `snooze_job`, `start_session`
 (`sticky` and `room` for a room's session), `rename_session`, `add_to_session`, `remove_from_session`,
 `set_session_job`, `end_session`. `complete_job`, `complete_stage`, `set_stages`, `raise_job`, `skip_job` and
 `snooze_job` take `label` in place of `job`, and then act on every job with that label.
@@ -72,6 +76,10 @@ becomes that room's sticky session (picked tasks go into it, ticked ones as done
 entities are removed, and a repair notice lists them and any automations or scripts that used them. The
 old data is kept in storage under `legacy_rooms`. Take a backup first, so you can go
 back: older versions don't know about stages, skips or sticky sessions.
+
+0.10.0 adds an `in_progress` state and three fields per job (storage minor version 4). 0.9.x can still
+read the data: it ignores the new fields, so a started job shows as due again and stage waits are lost
+if a job is saved. Take a backup before upgrading anyway.
 
 ## Install
 

@@ -83,7 +83,8 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
     assert windows.attributes["estimate_minutes"] == 45 and windows.attributes["last_done"] and windows.attributes["room"] == "Lounge"
     # Stages, materials, lead time, skip and snooze, from the card.
     washing = hass.states.get("sensor.do_the_washing").attributes
-    assert washing["stages"] == ["Fill", "Put on", "Empty"] and washing["stage_name"] == "Put on"
+    assert washing["stages"] == ["Fill", "Put on", "Empty"] and washing["stage_name"] == "Empty"
+    assert washing["stage_waits"] == [0, 0, 8] and hass.states.get("sensor.do_the_washing").state == "in_progress"
     assert washing["materials"] == ["Detergent", "Pegs"]
     gutters = hass.states.get("sensor.clear_the_gutters").attributes
     assert gutters["lead_days"] == 7 and gutters["due_override"]

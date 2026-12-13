@@ -7,7 +7,9 @@
  * that person's jobs only (`include_unowned: true` adds jobs nobody owns).
  * Jobs are recurring (due every N days), ad hoc (raised when needed, idle once
  * done) or once-off (needed until done, then gone a week later), and may have
- * ordered stages: the tick does the current stage, the last one completes the job.
+ * ordered stages: the tick does the current stage, the last one completes the job;
+ * tapping the stage opens its checklist, to tick ahead or step back. A stage can
+ * wait on the one before ("Oil +1d"), and a started job shows as in progress.
  *
  * Plain web component, no build step and no external imports. It subscribes to
  * `household_management/subscribe` for a live snapshot and changes things only
@@ -17,7 +19,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.9.3";
+const VERSION = "0.10.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -25,10 +27,31 @@ const TIME_PRESETS = [[null, "No limit"], [30, "30 min"], [60, "1 h"], [90, "1½
 const VIEW_KEY = "household-management-card:view"; // "rooms" (default) or "due", per browser
 const FILTER_KEY = "household-management-card:filter"; // BR-UI-05: per browser, per owner tab
 const NONE = "__none"; // filter value: no owner / no room
-const STATUS_FILTER = [["todo", "To do"], ["soon", "Coming up"], ["done", "Done"], ["idle", "Not needed"]];
-const statusMatch = { todo: (j) => j.status === "due" || j.status === "needed", soon: (j) => j.status === "soon",
+const STATUS_FILTER = [["todo", "To do"], ["progress", "In progress"], ["soon", "Coming up"], ["done", "Done"], ["idle", "Not needed"]];
+const todo = (j) => j.status === "due" || j.status === "needed" || j.status === "in_progress";
+const statusMatch = { todo, progress: (j) => j.status === "in_progress", soon: (j) => j.status === "soon",
   done: (j) => j.status === "done", idle: (j) => j.status === "idle" };
-const stageText = (j) => (j.stage_count ? `${j.stage_name} (${j.stage_number} of ${j.stage_count})` : "");
+// BR-STAGE-08/09: "Put on (2 of 3)", "Empty next (3 of 3)" once started, or "Oil ready tomorrow".
+const waiting = (j) => !!j.stage_ready_at && new Date(j.stage_ready_at) > new Date();
+const stageText = (j) => !j.stage_count ? ""
+  : waiting(j) ? `${j.stage_name} ready ${whenText(j.stage_ready_at)}`
+  : `${j.stage_name}${j.status === "in_progress" ? " next" : ""} (${j.stage_number} of ${j.stage_count})`;
+// A time today, yesterday, tomorrow or this week: "8:40pm", "yesterday 8:40pm", "Tue 7am".
+const clock = (d) => d.toLocaleTimeString("en-AU", { hour: "numeric", minute: d.getMinutes() ? "2-digit" : undefined }).replace(/\s/g, "").toLowerCase();
+const whenText = (iso) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(d) - day(new Date())) / 86400000);
+  if (diff === 0) return clock(d);
+  if (diff === -1) return `yesterday ${clock(d)}`;
+  if (diff === 1) return `tomorrow ${clock(d)}`;
+  if (Math.abs(diff) < 7) return `${d.toLocaleDateString("en-AU", { weekday: "short" })} ${clock(d)}`;
+  return d.toLocaleDateString("en-AU", { day: "numeric", month: "short" });
+};
+const waitText = (h) => (h % 24 === 0 ? `+${h / 24}d` : `+${h}h`);
+// Stages as typed in the edit sheet: "Oil +1d" for a stage that waits.
+const stageLines = (j) => (j?.stages || []).map((n, i) => (j.stage_waits?.[i] ? `${n} ${waitText(j.stage_waits[i])}` : n));
 const matText = (j) => (j.materials?.length ? `<div class="note">🧺 ${esc(j.materials.join(", "))}</div>` : "");
 
 const esc = (v) =>
@@ -89,6 +112,7 @@ const STYLE = `
   .dot.done { background: var(--success-color, #43a047); }
   .dot.needed { background: var(--primary-color); }
   .dot.idle { background: var(--divider-color); border: 1px solid var(--secondary-text-color); }
+  .dot.in_progress { background: conic-gradient(var(--primary-color) 0 50%, var(--divider-color) 50% 100%); }
   .raise { min-height: 44px; padding: 0 12px; border-radius: 22px; border: 2px solid var(--primary-color); color: var(--primary-color); font-weight: 500; font-size: .9em; flex: none; }
   .raise:hover { background: var(--primary-color); color: var(--text-primary-color, #fff); }
   .seg { display: flex; gap: 4px; padding: 4px; margin: 8px 8px 0; border-radius: 12px; background: var(--secondary-background-color); }
@@ -129,6 +153,7 @@ const STYLE = `
   .dlg .li { padding: 6px 2px; border-bottom: 1px solid var(--divider-color); }
   .dlg .li.nd { color: var(--secondary-text-color); }
   .dlg .li.click { cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
+  .dlg .li.stg { align-items: center; min-height: 52px; }
   .dlg .li .when { margin-left: auto; font-size: .8em; color: var(--secondary-text-color); white-space: nowrap; }
   textarea { min-height: 72px; resize: vertical; line-height: 1.35; }
   .note { font-size: .8em; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
@@ -147,7 +172,7 @@ const STYLE = `
   .filters .btn { flex: none; }
   .filters select { flex: 1 1 120px; width: auto; min-height: 40px; padding: 6px 8px; font-size: .9em; }
   .filters select.set { border-color: var(--primary-color); color: var(--primary-color); }
-  .stage { color: var(--primary-color); font-weight: 500; }
+  .stage { color: var(--primary-color); font-weight: 500; padding: 4px 0; text-decoration: underline dotted; text-underline-offset: 3px; }
   [hidden] { display: none !important; }
 `;
 
@@ -231,6 +256,11 @@ class HouseholdManagementCard extends HTMLElement {
         e.preventDefault();
         this._action(e.target.dataset.enter, e.target);
       }
+      // A stage in the checklist is a div with role="checkbox": Enter or Space ticks it.
+      else if ((e.key === "Enter" || e.key === " ") && e.target.getAttribute("role") === "checkbox" && e.target.dataset.action) {
+        e.preventDefault();
+        this._action(e.target.dataset.action, e.target);
+      }
     });
     root.addEventListener("change", (e) => {
       if (e.target.dataset.change) this._action(e.target.dataset.change, e.target);
@@ -255,8 +285,9 @@ class HouseholdManagementCard extends HTMLElement {
   _update(data) {
     this._data = data;
     this._render();
-    // The session picker follows live changes (another phone ticking, adding...).
+    // The session picker and a stage checklist follow live changes (another phone ticking...).
     if (this._picker && !this.shadowRoot.getElementById("sheet").hidden) this._pickerSheet(this._picker);
+    if (this._stagesFor && !this.shadowRoot.getElementById("sheet").hidden) this._stageSheet(this._stagesFor);
   }
 
   async _call(service, data = {}) {
@@ -384,8 +415,8 @@ class HouseholdManagementCard extends HTMLElement {
     return groups.map((g) => {
       const jobs = g.job_ids.map((id) => byId.get(id)).filter(Boolean);
       if (!jobs.length) return "";
-      const todo = jobs.filter((j) => j.status === "due" || j.status === "needed").length;
-      return `<div class="ghead">${esc(g.room || "No room")}<span class="count">${todo ? `${todo} to do · ` : ""}${jobs.length}</span></div>`
+      const count = jobs.filter(todo).length;
+      return `<div class="ghead">${esc(g.room || "No room")}<span class="count">${count ? `${count} to do · ` : ""}${jobs.length}</span></div>`
         + jobs.map((j) => this._jobRow(j, false)).join("");
     }).join("");
   }
@@ -395,9 +426,10 @@ class HouseholdManagementCard extends HTMLElement {
     // done ones sit under Later.
     const jobs = this._jobs(); // already in order: due, needed, soon, the rest, idle, done once-off
     const adhoc = (j) => j.kind !== "recurring";
-    const due = jobs.filter((j) => (adhoc(j) ? j.status === "needed" : j.days_until_due <= 0));
-    const soon = jobs.filter((j) => !adhoc(j) && j.days_until_due > 0 && j.days_until_due <= SOON_DAYS);
-    const later = jobs.filter((j) => (adhoc(j) ? j.status !== "needed" : j.days_until_due > SOON_DAYS));
+    const started = (j) => j.status === "in_progress"; // BR-STAGE-09: with what's due, however far off
+    const due = jobs.filter((j) => started(j) || (adhoc(j) ? j.status === "needed" : j.days_until_due <= 0));
+    const soon = jobs.filter((j) => !started(j) && !adhoc(j) && j.days_until_due > 0 && j.days_until_due <= SOON_DAYS);
+    const later = jobs.filter((j) => !started(j) && (adhoc(j) ? j.status !== "needed" : j.days_until_due > SOON_DAYS));
     let html = `<div class="ghead">Due now<span class="count">${due.length}</span></div>`;
     html += due.length ? due.map((j) => this._jobRow(j)).join("") : `<div class="empty">Nothing due. Nice.</div>`;
     if (soon.length) html += `<div class="ghead">Coming up<span class="count">${soon.length}</span></div>${soon.map((j) => this._jobRow(j)).join("")}`;
@@ -415,7 +447,9 @@ class HouseholdManagementCard extends HTMLElement {
     const gone = once && j.status === "done"; // done once-off: shown for a week, then removed
     let when;
     let late = false;
-    if (once) {
+    if (j.status === "in_progress") {
+      when = `Started ${whenText(j.round_started)}`; // BR-STAGE-09: not overdue while it's under way
+    } else if (once) {
       if (gone) {
         const left = ONCE_KEEP_DAYS - (daysSince(j.last_done) ?? 0);
         when = `Done ${ago(daysSince(j.last_done))} · ${left <= 1 ? "goes tonight" : `goes in ${left} days`}`;
@@ -427,7 +461,8 @@ class HouseholdManagementCard extends HTMLElement {
       when = j.days_until_due <= SOON_DAYS ? dueText(j.days_until_due) : `Next ${fmtDay(j.next_due)}`;
     }
     const bits = [when, showRoom && j.room, once || adhoc ? KIND_LABEL[j.kind] : everyText(j.every_days), estText(j.estimate_minutes)]
-      .filter(Boolean).map(esc).join(" · ") + (j.stage_count && !gone ? ` · <span class="stage">${esc(stageText(j))}</span>` : "");
+      .filter(Boolean).map(esc).join(" · ")
+      + (j.stage_count && !gone ? ` · <button class="stage" data-action="stages" data-id="${esc(j.id)}" aria-label="Stages of ${esc(j.name)}">${esc(stageText(j))}</button>` : "");
     const tickLabel = j.stage_count ? `Tick off ${j.stage_name} for ${j.name}` : `Mark ${j.name} done`;
     return `<div class="row">
       <span class="dot ${esc(j.status)}"></span>
@@ -547,6 +582,7 @@ class HouseholdManagementCard extends HTMLElement {
     // New session (s null) or rename / change the time of an open one. A new one can
     // stick to a room (BR-SES-12): it stays open until ended, one per room.
     this._picker = null;
+    this._stagesFor = null;
     const taken = new Set((this._data.sessions || []).filter((x) => x.sticky).map((x) => x.area_id));
     const rooms = this._data.areas.filter((a) => !taken.has(a.area_id))
       .map((a) => `<option value="${esc(a.area_id)}">${esc(a.name)}</option>`).join("");
@@ -574,6 +610,7 @@ class HouseholdManagementCard extends HTMLElement {
     const s = this._session(sessionId);
     if (!s) return this._closeSheet();
     this._picker = sessionId;
+    this._stagesFor = null;
     const d = this._data;
     const byId = new Map(d.jobs.map((j) => [j.id, j]));
     const inThis = new Set(s.jobs.map((j) => j.id));
@@ -640,6 +677,20 @@ class HouseholdManagementCard extends HTMLElement {
         if (!r) return;
         if (staged && r.stage_number !== 1) return this._toast(`✓ ${job.stage_name} · next: ${r.stage_name}`);
         this._toast(r.next_due ? `✓ ${job?.name || "Done"} · next ${fmtDay(r.next_due)}` : `✓ ${job?.name || "Done"}`);
+        return;
+      }
+      case "stages":
+        return this._stageSheet(id);
+      case "stage-toggle": {
+        // BR-STAGE-11: tick up to this stage, or untick it (and any after it).
+        const job = this._data.jobs.find((j) => j.id === id);
+        const stage = Number(el.dataset.stage);
+        if (el.dataset.on === "1") {
+          if (await this._call("untick_stage", { job: id, stage })) this._toast(`Unticked ${job?.stages?.[stage - 1] || "stage"}`);
+          return;
+        }
+        const r = await this._call("complete_stage", { job: id, stage });
+        if (r && r.stage_number === 1 && !r.stage_ticks?.length) this._toast(`✓ ${job?.name || "Done"}${r.next_due ? ` · next ${fmtDay(r.next_due)}` : ""}`);
         return;
       }
       case "raise": {
@@ -757,7 +808,41 @@ class HouseholdManagementCard extends HTMLElement {
     }
   }
 
+  _stageSheet(id) {
+    // BR-STAGE-11: every stage with who ticked it and when. Tapping an unticked one
+    // ticks it and those before it; tapping a ticked one steps back to it. Straight
+    // after the job finished, its round shows here so it can be reopened.
+    const job = this._data.jobs.find((j) => j.id === id);
+    if (!job || !job.stage_count) return this._closeSheet();
+    this._picker = null;
+    this._stagesFor = id;
+    const ticks = job.stage_ticks?.length ? job.stage_ticks : job.finished_ticks || [];
+    const byStage = new Map(ticks.map((t) => [t.stage, t]));
+    const head = job.status === "in_progress" ? `In progress · started ${whenText(job.round_started)}`
+      : job.finished_ticks?.length ? `Finished ${whenText(job.last_done)} · untick a stage to reopen it`
+      : "Not started · tap a stage to tick it (and the ones before it)";
+    const rows = job.stages.map((name, i) => {
+      const t = byStage.get(i);
+      const current = !t && i === job.stage_number - 1 && job.status === "in_progress";
+      const who = t?.by && this._person(t.by) ? `${this._person(t.by).name} · ` : "";
+      const right = t ? `${who}${whenText(t.at)}`
+        : current && waiting(job) ? `ready ${whenText(job.stage_ready_at)}`
+        : current ? "next" : job.stage_waits?.[i] ? `${waitText(job.stage_waits[i])} after ${job.stages[i - 1]}` : "";
+      return `<div class="li click stg" data-action="stage-toggle" data-id="${esc(id)}" data-stage="${i + 1}" data-on="${t ? 1 : 0}"
+          role="checkbox" aria-checked="${!!t}" tabindex="0">
+        <span class="box ${t ? "on" : ""}">${t ? "✓" : ""}</span><span>${esc(name)}</span><span class="when">${esc(right)}</span></div>`;
+    }).join("");
+    this.shadowRoot.getElementById("dlg").innerHTML = `
+      <h2>${esc(job.name)}</h2>
+      <div class="sub">${esc(head)}</div>
+      ${rows}
+      <div class="row2"><button class="btn" data-action="edit-job" data-id="${esc(id)}">Edit job</button>
+        <button class="btn primary" data-action="close">Done</button></div>`;
+    this.shadowRoot.getElementById("sheet").hidden = false;
+  }
+
   _jobSheet(job) {
+    this._stagesFor = null;
     const d = this._data;
     const areas = d.areas.map((a) => `<option value="${esc(a.area_id)}" ${job?.area_id === a.area_id ? "selected" : ""}>${esc(a.name)}</option>`).join("");
     const people = d.people.map((p) => `<option value="${esc(p.entity_id)}" ${(job ? job.owner : this._owner()) === p.entity_id ? "selected" : ""}>${esc(p.name)}</option>`).join("");
@@ -801,8 +886,8 @@ class HouseholdManagementCard extends HTMLElement {
       <select id="f-owner"><option value="">Anyone</option>${people}</select>
       <label for="f-mat">Materials (comma between each)</label>
       <input id="f-mat" maxlength="600" placeholder="Optional, e.g. Bin bags, Spray" value="${esc((job?.materials || []).join(", "))}">
-      <label for="f-stages">Stages (one per line, in order)</label>
-      <textarea id="f-stages" placeholder="Optional, e.g.&#10;Fill&#10;Put on&#10;Empty">${esc((job?.stages || []).join("\n"))}</textarea>
+      <label for="f-stages">Stages (one per line, in order; end one with +1d or +8h if it has to wait after the one before)</label>
+      <textarea id="f-stages" placeholder="Optional, e.g.&#10;Fill&#10;Put on&#10;Empty +8h">${esc(stageLines(job).join("\n"))}</textarea>
       ${(job?.labels || []).length ? `<div class="sub">Labels: ${esc(job.labels.map((l) => this._data.labels?.find((x) => x.label_id === l)?.name || l).join(", "))}</div>` : ""}
       <label for="f-note">Notes</label>
       <textarea id="f-note" maxlength="500" placeholder="e.g. which product to use, where things go">${esc(job?.note || "")}</textarea>
@@ -860,7 +945,7 @@ class HouseholdManagementCard extends HTMLElement {
     const often = kind === "recurring" ? { every_days: every, lead_days: lead } : {};
     const old = id ? this._data.jobs.find((j) => j.id === id) : null;
     // Only send stages when they changed: a new list starts again at the first stage.
-    const stagesChanged = !old || (old.stages || []).join("\n") !== stages.join("\n");
+    const stagesChanged = !old || stageLines(old).join("\n") !== stages.join("\n");
     // Close straight away (the save can take a moment on a phone). If it fails, the
     // sheet comes back as it was, with the error in the toast.
     const sheet = this.shadowRoot.getElementById("sheet");
@@ -895,6 +980,7 @@ class HouseholdManagementCard extends HTMLElement {
 
   _closeSheet() {
     this._picker = null;
+    this._stagesFor = null;
     this.shadowRoot.getElementById("sheet").hidden = true;
     this.shadowRoot.getElementById("dlg").innerHTML = "";
   }

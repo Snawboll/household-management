@@ -133,8 +133,28 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await expect(/🧺 Detergent, Pegs/, "materials shown");
   await row("Do the washing").locator("[data-action=done]").click();
   await expect(/✓ Fill · next: Put on/, "stage toast");
-  await expect(/Put on \(2 of 3\)/, "second stage");
+  await expect(/Put on next \(2 of 3\)/, "second stage, in progress");
+  await expect(/Started \d/, "started time instead of due");
   await shot("4-staged-job");
+
+  // The stage checklist: tick ahead, untick to step back, reopen a finished job (BR-STAGE-11).
+  await click('.row:has-text("Do the washing") [data-action=stages]');
+  await expect(/In progress · started/, "checklist open");
+  await shot("4b-stage-checklist");
+  await click('#dlg [data-action=stage-toggle][data-stage="3"]'); // Put on and Empty: done
+  await expect(/✓ Do the washing/, "finished from the checklist");
+  await expect(/Finished .* untick a stage to reopen it/, "finished round shown");
+  await click('#dlg [data-action=stage-toggle][data-stage="3"]'); // a mis-tap: undo Empty
+  await expect(/Unticked Empty/, "unticked");
+  await expect(/In progress · started/, "reopened");
+  await click("#dlg [data-action=close]");
+  await expect(/Empty next \(3 of 3\)/, "back to the last stage");
+  // A stage that waits on the one before (BR-STAGE-08).
+  await row("Do the washing").locator(".main").click();
+  if ((await card.locator("#f-stages").inputValue()) !== "Fill\nPut on\nEmpty") throw new Error("stages box wrong");
+  await card.locator("#f-stages").fill("Fill\nPut on\nEmpty +8h");
+  await save("stage wait");
+  await expect(/Empty ready/, "waiting stage");
 
   // Skip and snooze, and a heads-up lead time (BR-SKIP, BR-DUE).
   await row("Clear the gutters").locator(".main").click();

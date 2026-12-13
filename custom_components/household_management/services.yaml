@@ -59,7 +59,7 @@ add_job:
         text:
           multiple: true
     stages:
-      example: '["Fill", "Put on", "Empty"]'
+      example: '["Fill", "Put on", "Empty +8h"]'
       selector:
         text:
           multiple: true
@@ -123,7 +123,7 @@ update_job:
         text:
           multiple: true
     stages:
-      example: '["Fill", "Put on", "Empty"]'
+      example: '["Fill", "Put on", "Empty +8h"]'
       selector:
         text:
           multiple: true
@@ -171,6 +171,21 @@ complete_stage:
     label:
       selector:
         label:
+    stage:
+      example: "Empty"
+      selector:
+        text:
+untick_stage:
+  fields:
+    job:
+      required: true
+      example: "Dishwasher"
+      selector:
+        text:
+    stage:
+      example: "Put on"
+      selector:
+        text:
 set_stages:
   fields:
     job:
@@ -181,7 +196,7 @@ set_stages:
       selector:
         label:
     stages:
-      example: '["Fill", "Put on", "Empty"]'
+      example: '["Fill", "Put on", "Empty +8h"]'
       selector:
         text:
           multiple: true

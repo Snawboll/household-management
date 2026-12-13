@@ -632,3 +632,95 @@ def test_sticky_sessions(model, clock):  # AT-43..45, BR-SES-12..15
     record = model.end_session("Kitchen")
     assert record["sticky"] and record["area_id"] == "kitchen" and record["not_done"] == ["Clean oven hood"]
     assert model.status(job) == m.NEEDED  # stays on the list
+
+
+# ================================================================ 0.10.0: stages over days
+
+
+def test_stage_waits_parse_and_round_trip(model):  # BR-STAGE-08
+    job = model.add_job("Board", 90, stages=["Sand", "Oil +1d", "Buff + 2 hours"])
+    assert job["stages"] == ["Sand", "Oil", "Buff"] and job["stage_waits"] == [0, 24, 2]
+    model.update_job("Board", stages=["Sand", "Oil +2d", "Buff +2h"])  # only the waits changed
+    assert job["stage_waits"] == [0, 48, 2]
+    plain = model.add_job("Dishwasher", 1, stages="Fill, Put on, Empty")
+    assert plain["stage_waits"] == []  # no stage waits: nothing stored
+    with pytest.raises(m.HouseholdError, match="first stage can't wait"):
+        model.add_job("Bad", 7, stages=["Sand +1d", "Oil"])
+    with pytest.raises(m.HouseholdError, match="1 hour to 30 days"):
+        model.add_job("Bad", 7, stages=["Sand", "Oil +31d"])
+    with pytest.raises(m.HouseholdError, match="all be different"):
+        model.add_job("Bad", 7, stages=["Sand", "sand +1d"])
+
+
+def test_started_job_is_in_progress_and_waits(model, clock):  # BR-STAGE-08/09
+    job = model.add_job("Board", 90, stages=["Sand", "Oil +1d"])
+    other = model.add_job("Bins", 7)
+    assert model.status(job) == m.DUE
+    model.complete_stage("Board")
+    assert model.status(job) == m.IN_PROGRESS
+    d = model.describe_job(job)
+    assert d["round_started"] == clock.now().isoformat()
+    assert d["stage_ready_at"] == (clock.now() + timedelta(days=1)).isoformat()
+    assert model.job_rank(job)[0] == 2  # waiting: below what's due
+    assert model.job_rank(other)[0] == 0
+    clock.advance(1)
+    assert model.job_rank(job) < model.job_rank(other)  # ready: on top
+    model.complete_stage("Board")
+    assert model.status(job) == m.DONE
+
+
+def test_tick_ahead_and_untick(model, events):  # BR-STAGE-11
+    job = model.add_job("Dishwasher", 1, stages=["Fill", "Put on", "Empty"])
+    model.complete_stage("Dishwasher", stage="Put on", by="person.alex")  # Fill and Put on
+    assert job["stage"] == 2 and [t["stage"] for t in job["stage_ticks"]] == [0, 1]
+    assert [e[1]["stage"] for e in events if e[0] == m.EVENT_STAGE_DONE] == ["Fill", "Put on"]
+    with pytest.raises(m.HouseholdError, match="already ticked"):
+        model.complete_stage("Dishwasher", stage=1)
+    model.untick_stage("Dishwasher")  # the last one ticked: Put on
+    assert job["stage"] == 1 and len(job["stage_ticks"]) == 1
+    model.untick_stage("Dishwasher", stage="fill")
+    assert job["stage"] == 0 and job["stage_ticks"] == [] and model.status(job) == m.DUE
+    with pytest.raises(m.HouseholdError, match="No stage"):
+        model.untick_stage("Dishwasher")
+    with pytest.raises(m.HouseholdError, match="no stage called"):
+        model.complete_stage("Dishwasher", stage="Dry")
+    with pytest.raises(m.HouseholdError, match="stages 1 to 3"):
+        model.complete_stage("Dishwasher", stage=4)
+
+
+def test_untick_reopens_a_finished_round(model, clock):  # BR-STAGE-11
+    job = model.add_job("Dishwasher", 1, stages=["Fill", "Put on", "Empty"])
+    before = model.add_job("Bins", 7)  # unrelated
+    model.complete_stage("Dishwasher", stage=3, by="person.sam")
+    assert job["last_done"] and model.describe_job(job)["finished_ticks"]
+    model.untick_stage("Dishwasher")  # a mis-tap on Empty
+    assert job["last_done"] is None and job["stage"] == 2 and model.status(job) == m.IN_PROGRESS
+    assert model.describe_job(job)["finished_ticks"] is None
+    model.complete_stage("Dishwasher")
+    model.complete_job("Bins")
+    assert before["last_done"]
+    model.complete_stage("Dishwasher")  # a new round started: the finished one can't be unticked now
+    with pytest.raises(m.HouseholdError, match="isn't ticked"):
+        model.untick_stage("Dishwasher", stage="Empty")
+
+
+def test_untick_after_finishing_in_a_session_drops_the_session_tick(model):  # BR-STAGE-11, BR-SES-04
+    job = model.add_job("Dishwasher", 1, stages=["Fill", "Empty"])
+    model.start_session("Sat", jobs=["Dishwasher"])
+    model.complete_stage("Dishwasher", stage="Empty")
+    assert job["id"] in model.find_session("Sat")["ticks"]
+    model.untick_stage("Dishwasher", stage="Empty")
+    assert job["id"] not in model.find_session("Sat")["ticks"] and job["last_done"] is None
+
+
+def test_due_counts_from_when_the_round_began(model, clock):  # BR-STAGE-10
+    job = model.add_job("Dishwasher", 1, stages=["Fill", "Put on", "Empty"])
+    clock.t = clock.t.replace(hour=20)  # Thu 8pm: load and run it
+    model.complete_stage("Dishwasher", stage="Put on")
+    clock.t = clock.t.replace(hour=7) + timedelta(days=1)  # Fri 7am: empty it
+    model.complete_stage("Dishwasher")
+    assert job["last_started"] < job["last_done"]
+    assert model.next_due(job) == clock.today()  # tonight's load is due today
+    plain = model.add_job("Bins", 7)
+    model.complete_job("Bins")
+    assert plain["last_started"] == plain["last_done"]

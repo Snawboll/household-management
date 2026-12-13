@@ -118,7 +118,11 @@ def _complete_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dic
 
 
 def _complete_stage(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
-    return _on_targets(m, d, lambda model, ref: model.complete_stage(ref, by))
+    return _on_targets(m, d, lambda model, ref: model.complete_stage(ref, by, d.get("stage")))
+
+
+def _untick_stage(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    return _describe(m, m.run(lambda model: model.untick_stage(d["job"], d.get("stage"))))
 
 
 def _set_stages(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
@@ -222,7 +226,8 @@ SERVICES: dict[str, tuple[dict | vol.Schema, Handler]] = {
     ),
     "remove_job": (JOB, _remove_job),
     "complete_job": (_targeted({vol.Optional("minutes"): MINUTES}), _complete_job),
-    "complete_stage": (_targeted({}), _complete_stage),
+    "complete_stage": (_targeted({vol.Optional("stage"): vol.Any(cv.positive_int, cv.string)}), _complete_stage),
+    "untick_stage": ({**JOB, vol.Optional("stage"): vol.Any(cv.positive_int, cv.string)}, _untick_stage),
     "set_stages": (_targeted({vol.Optional("stages"): ITEMS}), _set_stages),
     "raise_job": (_targeted({}), _raise_job),
     "skip_job": (_targeted({}), _skip_job),

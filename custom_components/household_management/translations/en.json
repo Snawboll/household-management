@@ -21,7 +21,8 @@
           "soon": "Due soon",
           "done": "Done",
           "needed": "Needed",
-          "idle": "Not needed"
+          "idle": "Not needed",
+          "in_progress": "In progress"
         }
       },
       "session": {
@@ -95,7 +96,7 @@
         },
         "stages": {
           "name": "Stages",
-          "description": "Steps in order, e.g. Fill, Put on, Empty (2 to 20, or none). Ticking the last one completes the job."
+          "description": "Steps in order, e.g. Fill, Put on, Empty (2 to 20, or none). Ticking the last one completes the job. A stage after the first can end in \"+1d\" or \"+8h\": how long after the stage before it it's ready."
         },
         "labels": {
           "name": "Labels",
@@ -149,7 +150,7 @@
         },
         "stages": {
           "name": "Stages",
-          "description": "Steps in order, e.g. Fill, Put on, Empty (2 to 20, or none). Ticking the last one completes the job."
+          "description": "Steps in order, e.g. Fill, Put on, Empty (2 to 20, or none). Ticking the last one completes the job. A stage after the first can end in \"+1d\" or \"+8h\": how long after the stage before it it's ready."
         },
         "labels": {
           "name": "Labels",
@@ -187,7 +188,7 @@
     },
     "complete_stage": {
       "name": "Complete stage",
-      "description": "Tick a job's current stage and move on to the next. Ticking the last one completes the job. A job without stages is simply completed.",
+      "description": "Tick a job's current stage and move on to the next, or tick up to a later stage. Ticking the last one completes the job. A job without stages is simply completed.",
       "fields": {
         "job": {
           "name": "Job",
@@ -196,6 +197,24 @@
         "label": {
           "name": "Label",
           "description": "Act on every job with this Home Assistant label, instead of naming one job."
+        },
+        "stage": {
+          "name": "Stage",
+          "description": "Tick every stage up to and including this one (its name or number). Leave out for just the current stage."
+        }
+      }
+    },
+    "untick_stage": {
+      "name": "Untick stage",
+      "description": "Step a job back: this stage and any after it are no longer ticked. Straight after the last stage finished the job, that is undone too.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "The job's name or id."
+        },
+        "stage": {
+          "name": "Stage",
+          "description": "The stage to untick (its name or number). Leave out for the last one ticked."
         }
       }
     },
@@ -213,7 +232,7 @@
         },
         "stages": {
           "name": "Stages",
-          "description": "Steps in order (2 to 20), or empty for none."
+          "description": "Steps in order (2 to 20), or empty for none. A stage after the first can end in \"+1d\" or \"+8h\": how long after the stage before it it's ready."
         }
       }
     },

@@ -1,5 +1,6 @@
 """Sensors: each job's status (due / soon / done, or needed / idle for ad hoc jobs,
-needed / done for once-off ones), and the sessions open."""
+needed / done for once-off ones, in progress once a staged job's first stage is
+ticked), and the sessions open."""
 
 from __future__ import annotations
 
@@ -68,6 +69,9 @@ class JobSensor(JobEntity, SensorEntity):
             "stage_name": d["stage_name"],
             "stage_number": d["stage_number"],
             "stage_count": d["stage_count"],
+            "stage_waits": list(job.get("stage_waits") or []),
+            "stage_ready_at": d["stage_ready_at"],
+            "round_started": d["round_started"],
             "last_done": job.get("last_done"),
             "last_done_by": job.get("last_done_by"),
             "owner": job.get("owner"),
