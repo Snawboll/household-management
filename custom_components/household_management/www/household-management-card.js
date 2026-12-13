@@ -17,7 +17,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.9.1";
+const VERSION = "0.9.2";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)

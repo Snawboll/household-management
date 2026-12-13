@@ -555,3 +555,21 @@ async def test_sticky_session_through_actions_and_todo(hass, sydney, entry, room
     r = await call(hass, "end_session", response=True, session="Study")
     await hass.async_block_till_done()
     assert r["room"] == "Study" and ended[0].data["sticky"] is True and ended[0].data["room"] == "Study"
+
+
+async def test_renaming_a_job_renames_its_device(hass, entry, rooms):  # BR-JOB-04
+    """The device (and so the entities' friendly names) follow the job's name; the
+    entity ids stay as they were."""
+    await call(hass, "add_job", name="Tidy", kind="adhoc", room="Lounge")
+    await hass.async_block_till_done()
+    await call(hass, "update_job", job="Tidy", name="Tidy lounge")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.tidy").attributes["friendly_name"] == "Tidy lounge"
+    assert hass.states.get("button.tidy_done").attributes["friendly_name"] == "Tidy lounge Done"
+    # A name given to the device in HA itself still wins.
+    dev_reg = dr.async_get(hass)
+    device = dev_reg.async_get(er.async_get(hass).async_get("sensor.tidy").device_id)
+    dev_reg.async_update_device(device.id, name_by_user="Lounge tidy-up")
+    await call(hass, "update_job", job="Tidy lounge", name="Tidy the lounge")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.tidy").attributes["friendly_name"] == "Lounge tidy-up"

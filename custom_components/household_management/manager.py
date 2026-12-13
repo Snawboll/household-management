@@ -222,11 +222,20 @@ class HouseholdManager:
 
     @callback
     def apply_areas(self) -> None:
+        """Each job's device follows the job: its area is the job's room, and its name
+        the job's name (unless someone renamed the device in HA themselves)."""
         dev_reg = dr.async_get(self.hass)
         for job in self.model.jobs:
             device = dev_reg.async_get_device_by_identifier(self.job_device_identifier(job["id"]), self.entry_id)
-            if device and device.area_id != job.get("area_id"):
-                dev_reg.async_update_device(device.id, area_id=job.get("area_id"))
+            if device is None:
+                continue
+            changes: dict[str, Any] = {}
+            if device.area_id != job.get("area_id"):
+                changes["area_id"] = job.get("area_id")
+            if device.name != job["name"]:
+                changes["name"] = job["name"]
+            if changes:
+                dev_reg.async_update_device(device.id, **changes)
 
     @callback
     def ensure_job_device(self, job_id: str) -> dr.DeviceEntry | None:
