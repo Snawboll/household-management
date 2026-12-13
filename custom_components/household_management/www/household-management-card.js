@@ -17,7 +17,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.9.0";
+const VERSION = "0.9.1";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -861,6 +861,11 @@ class HouseholdManagementCard extends HTMLElement {
     const old = id ? this._data.jobs.find((j) => j.id === id) : null;
     // Only send stages when they changed: a new list starts again at the first stage.
     const stagesChanged = !old || (old.stages || []).join("\n") !== stages.join("\n");
+    // Close straight away (the save can take a moment on a phone). If it fails, the
+    // sheet comes back as it was, with the error in the toast.
+    const sheet = this.shadowRoot.getElementById("sheet");
+    const dlg = this.shadowRoot.getElementById("dlg");
+    sheet.hidden = true;
     const r = id
       ? await this._call("update_job", {
           job: id, name, kind, ...often, estimate_minutes: est, room: room || null, owner: owner || null, note, materials,
@@ -872,8 +877,10 @@ class HouseholdManagementCard extends HTMLElement {
           ...(materials.length ? { materials } : {}), ...(stages.length ? { stages } : {}),
         });
     if (r) {
-      this._closeSheet();
+      if (sheet.hidden) this._closeSheet(); // unless another sheet was opened meanwhile
       this._toast(id ? "Saved" : `Added ${name}`);
+    } else if (sheet.hidden && dlg.querySelector("#f-name")) {
+      sheet.hidden = false; // failed: show the sheet again to fix it
     }
   }
 

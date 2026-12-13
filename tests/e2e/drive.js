@@ -44,6 +44,15 @@ const [base, token, out, cardJs] = process.argv.slice(2);
     throw new Error(`Expected ${re} (${label}). Card says: ${(await text()).slice(0, 600)}`);
   };
   const row = (name) => card.locator(".row", { hasText: name });
+  // Saving a job closes its sheet.
+  const save = async (label) => {
+    await click("#dlg [data-action=save-job]");
+    for (let i = 0; i < 30; i++) {
+      if (await card.evaluate((el) => el.shadowRoot.getElementById("sheet").hidden)) return;
+      await page.waitForTimeout(100);
+    }
+    throw new Error(`sheet still open after save (${label}). Card says: ${(await text()).slice(-300)}`);
+  };
 
   // Jobs are grouped by room by default, in area name order, "No room" last (BR-JOB-05).
   await expect(/By room/, "loaded");
@@ -76,8 +85,16 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await card.locator("#f-note").fill("Lift the cushions out first");
   await card.locator("#f-est").fill("15");
   await shot("2-new-job");
-  await click("#dlg [data-action=save-job]");
+  await save("new ad hoc");
   await expect(/Added Vacuum the couch/, "job added");
+  // A failed save (same name) brings the sheet back with what was typed.
+  await click("[data-action=new-job]");
+  await card.locator("#f-name").fill("Vacuum the couch");
+  await click("#dlg [data-action=save-job]");
+  await expect(/already/, "duplicate refused");
+  if (await card.evaluate((el) => el.shadowRoot.getElementById("sheet").hidden)) throw new Error("sheet not shown again after a failed save");
+  if ((await card.locator("#f-name").inputValue()) !== "Vacuum the couch") throw new Error("typed name lost after a failed save");
+  await click("#dlg [data-action=close]");
   await expect(/📝 Lift the cushions out first/, "job note shown");
   await expect(/Fortnightly · ~15 min/, "estimate shown");
 
@@ -90,7 +107,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await card.locator("#f-est").fill("45");
   await card.locator("#f-room").selectOption({ label: "Lounge" });
   await shot("2c-new-adhoc-job");
-  await click("#dlg [data-action=save-job]");
+  await save("new staged");
   await expect(/Added Clean the windows/, "ad hoc job added");
   await expect(/Raised today · Ad hoc · ~45 min/, "raised, with estimate");
   await shot("2d-adhoc-raised");
@@ -111,7 +128,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await card.locator("#f-mat").fill("Detergent, Pegs");
   await card.locator("#f-stages").fill("Fill\nPut on\nEmpty");
   await shot("3-new-staged-job");
-  await click("#dlg [data-action=save-job]");
+  await save("lead time");
   await expect(/Fill \(1 of 3\)/, "first stage shown");
   await expect(/🧺 Detergent, Pegs/, "materials shown");
   await row("Do the washing").locator("[data-action=done]").click();
@@ -123,7 +140,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await row("Clear the gutters").locator(".main").click();
   await expect(/Skip this time/, "skip offered for a recurring job");
   await card.locator("#f-lead").fill("7");
-  await click("#dlg [data-action=save-job]");
+  await save("delete then save");
   await expect(/Saved/, "lead time saved");
   await row("Clear the gutters").locator(".main").click();
   await shot("5-edit-with-skip-and-snooze");
@@ -135,7 +152,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await row("Clean the windows").locator(".main").click();
   if (await card.locator("#dlg [data-action=skip]").count()) throw new Error("skip offered for an ad hoc job");
   await click("#dlg [data-action=delete-job]"); // first tap only asks
-  await click("#dlg [data-action=save-job]");
+  await save("once-off");
 
   // The filter bar (BR-UI-05): narrows both views, remembered per browser.
   const shown = (name) => row(name).count();
@@ -220,7 +237,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await click("#f-kind [data-kind=once]");
   if (await card.locator("#f-often").isVisible()) throw new Error("how often shown for a once-off job");
   if (await card.locator("#f-raised").isVisible()) throw new Error("needs doing now shown for a once-off job");
-  await click("#dlg [data-action=save-job]");
+  await save("once-off");
   await expect(/Added today · Once-off/, "once-off added");
   await row("Fix the gate").locator("[data-action=done]").click();
   await expect(/Done today · goes in 7 days/, "once-off done");
