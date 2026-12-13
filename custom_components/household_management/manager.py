@@ -320,7 +320,7 @@ class HouseholdManager:
         changes = event.data.get("changes", {})
         if event.data.get("action") == "update" and "labels" in changes:
             device = dr.async_get(self.hass).async_get(event.data["device_id"])
-            if device and self.entry_id in device.config_entries:
+            if device and device.config_entry_id == self.entry_id:
                 self._notify()
         if event.data.get("action") != "update" or "area_id" not in changes:
             return

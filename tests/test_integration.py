@@ -573,3 +573,19 @@ async def test_renaming_a_job_renames_its_device(hass, entry, rooms):  # BR-JOB-
     await call(hass, "update_job", job="Tidy lounge", name="Tidy the lounge")
     await hass.async_block_till_done()
     assert hass.states.get("sensor.tidy").attributes["friendly_name"] == "Lounge tidy-up"
+
+
+async def test_renaming_an_entity_id_keeps_the_jobs_new_name(hass, entry, rooms):  # BR-JOB-04
+    """Changing an entity ID makes HA add the entity again; its device must keep the
+    job's current name, not the one the job had when the entity was first made."""
+    await call(hass, "add_job", name="Clean shower and screen", every_days=14, room="Lounge")
+    await hass.async_block_till_done()
+    await call(hass, "update_job", job="Clean shower and screen", name="Clean the shower")
+    await hass.async_block_till_done()
+    ent_reg = er.async_get(hass)
+    ent_reg.async_update_entity("sensor.clean_shower_and_screen", new_entity_id="sensor.clean_the_shower")
+    await hass.async_block_till_done()
+    device = dr.async_get(hass).async_get(ent_reg.async_get("sensor.clean_the_shower").device_id)
+    assert device.name == "Clean the shower"
+    assert hass.states.get("sensor.clean_the_shower").attributes["friendly_name"] == "Clean the shower"
+    assert hass.states.get("button.clean_shower_and_screen_done").attributes["friendly_name"] == "Clean the shower Done"

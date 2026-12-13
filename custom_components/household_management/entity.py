@@ -43,13 +43,18 @@ class JobEntity(HouseholdEntity):
         super().__init__(manager)
         self.job_id = job_id
         self._attr_unique_id = f"{manager.entry_id}_job_{job_id}_{key}"
-        job = manager.model.find_job(job_id)
-        self._attr_device_info = DeviceInfo(
-            identifiers={manager.job_device_identifier(job_id)},
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        # Read when the entity is added (also again after an entity ID rename), so it
+        # must carry the job's current name, not the one it had when the entity was made.
+        job = self.job
+        return DeviceInfo(
+            identifiers={self.manager.job_device_identifier(self.job_id)},
             name=job["name"] if job else "Job",
             model="Household job",
             entry_type=DeviceEntryType.SERVICE,
-            via_device_id=manager.device_id,
+            via_device_id=self.manager.device_id,
         )
 
     @property
