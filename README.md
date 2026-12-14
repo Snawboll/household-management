@@ -65,7 +65,8 @@ include_unowned: true  # optional, with owner: plus jobs nobody owns
 It shows the jobs grouped by room (or, with the toggle, **Due now**, **Coming up** and **Later**),
 with a **Filter** (person, room, status, kind, label; remembered per browser), and any open sessions,
 with one-tap ticks, the current stage, materials, a **Raise** button on idle ad hoc jobs, and a
-**＋ Job** form (with Skip and Snooze for recurring jobs). `show: session` has **＋ Session**: name it,
+**＋ Job** form. It's display-first: tapping a job shows its details read-only, and **Edit** there opens
+the editor (with Skip and Snooze for recurring jobs), so a stray tap can't change anything. `show: session` has **＋ Session**: name it,
 say how long you've got, and pick jobs room by room, with a hint for which fit, or stick it to a room.
 `show: rooms` shows just the sticky room sessions.
 

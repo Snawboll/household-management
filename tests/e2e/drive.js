@@ -44,6 +44,14 @@ const [base, token, out, cardJs] = process.argv.slice(2);
     throw new Error(`Expected ${re} (${label}). Card says: ${(await text()).slice(0, 600)}`);
   };
   const row = (name) => card.locator(".row", { hasText: name });
+  // A tap on a job shows its details, read-only; Edit opens the editor (BR-UI-06).
+  const openEdit = async (name) => {
+    await row(name).locator(".main").click();
+    await page.waitForTimeout(150);
+    if (await card.locator("#dlg input, #dlg textarea, #dlg select").count()) throw new Error(`details for ${name} has form fields`);
+    await click("#dlg [data-action=edit-job]");
+    await card.locator("#f-name").waitFor();
+  };
   // Saving a job closes its sheet.
   const save = async (label) => {
     await click("#dlg [data-action=save-job]");
@@ -150,26 +158,34 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await click("#dlg [data-action=close]");
   await expect(/Empty next \(3 of 3\)/, "back to the last stage");
   // A stage that waits on the one before (BR-STAGE-08).
-  await row("Do the washing").locator(".main").click();
+  await openEdit("Do the washing");
   if ((await card.locator("#f-stages").inputValue()) !== "Fill\nPut on\nEmpty") throw new Error("stages box wrong");
   await card.locator("#f-stages").fill("Fill\nPut on\nEmpty +8h");
   await save("stage wait");
   await expect(/Empty ready/, "waiting stage");
+  await row("Do the washing").locator(".main").click();
+  await expect(/Schedule.*Daily.*Room.*Bathroom.*Stages/, "details sheet");
+  await expect(/Detergent, Pegs/, "materials in details");
+  await shot("4c-job-details");
+  await click("#dlg [data-action=edit-job]");
+  await click('#dlg [data-action=job-details]'); // Cancel goes back to the details
+  await expect(/Schedule/, "cancel back to details");
+  await click("#dlg [data-action=close]");
 
   // Skip and snooze, and a heads-up lead time (BR-SKIP, BR-DUE).
-  await row("Clear the gutters").locator(".main").click();
+  await openEdit("Clear the gutters");
   await expect(/Skip this time/, "skip offered for a recurring job");
   await card.locator("#f-lead").fill("7");
   await save("delete then save");
   await expect(/Saved/, "lead time saved");
-  await row("Clear the gutters").locator(".main").click();
+  await openEdit("Clear the gutters");
   await shot("5-edit-with-skip-and-snooze");
   await click("#dlg [data-action=snooze]");
   await expect(/Snoozed Clear the gutters · next/, "snoozed");
-  await row("Wipe out the fridge").locator(".main").click();
+  await openEdit("Wipe out the fridge");
   await click("#dlg [data-action=skip]");
   await expect(/Skipped Wipe out the fridge · next/, "skipped");
-  await row("Clean the windows").locator(".main").click();
+  await openEdit("Clean the windows");
   if (await card.locator("#dlg [data-action=skip]").count()) throw new Error("skip offered for an ad hoc job");
   await click("#dlg [data-action=delete-job]"); // first tap only asks
   await save("once-off");

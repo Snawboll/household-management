@@ -11,6 +11,9 @@
  * tapping the stage opens its checklist, to tick ahead or step back. A stage can
  * wait on the one before ("Oil +1d"), and a started job shows as in progress.
  *
+ * Display first (BR-UI-06): a tap on the tick or a stage ticks it; a tap on a job opens
+ * its details, read-only, with an Edit button that turns the sheet into the editor.
+ *
  * Plain web component, no build step and no external imports. It subscribes to
  * `household_management/subscribe` for a live snapshot and changes things only
  * through the integration's actions, so every rule lives in Python.
@@ -19,7 +22,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.10.0";
+const VERSION = "0.11.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -153,6 +156,12 @@ const STYLE = `
   .dlg .li { padding: 6px 2px; border-bottom: 1px solid var(--divider-color); }
   .dlg .li.nd { color: var(--secondary-text-color); }
   .dlg .li.click { cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
+  .dlg dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 14px; margin: 12px 0 0; }
+  .dlg dt { color: var(--secondary-text-color); font-size: .88em; padding-top: 1px; }
+  .dlg dd { margin: 0; overflow-wrap: anywhere; }
+  .dlg dd.pre { white-space: pre-wrap; }
+  .dlg dd ol { margin: 0; padding-left: 1.2em; }
+  .dlg dd li.ticked { color: var(--secondary-text-color); }
   .dlg .li.stg { align-items: center; min-height: 52px; }
   .dlg .li .when { margin-left: auto; font-size: .8em; color: var(--secondary-text-color); white-space: nowrap; }
   textarea { min-height: 72px; resize: vertical; line-height: 1.35; }
@@ -288,6 +297,7 @@ class HouseholdManagementCard extends HTMLElement {
     // The session picker and a stage checklist follow live changes (another phone ticking...).
     if (this._picker && !this.shadowRoot.getElementById("sheet").hidden) this._pickerSheet(this._picker);
     if (this._stagesFor && !this.shadowRoot.getElementById("sheet").hidden) this._stageSheet(this._stagesFor);
+    if (this._detailFor && !this.shadowRoot.getElementById("sheet").hidden) this._detailSheet(this._detailFor);
   }
 
   async _call(service, data = {}) {
@@ -466,7 +476,7 @@ class HouseholdManagementCard extends HTMLElement {
     const tickLabel = j.stage_count ? `Tick off ${j.stage_name} for ${j.name}` : `Mark ${j.name} done`;
     return `<div class="row">
       <span class="dot ${esc(j.status)}"></span>
-      <div class="main" data-action="edit-job" data-id="${esc(j.id)}">
+      <div class="main" data-action="job-details" data-id="${esc(j.id)}">
         <div class="name ${gone ? "done-name" : ""}">${esc(j.name)}${this._initials(j.owner)}${j.session ? `<span class="tag">${esc(j.session)}</span>` : ""}</div>
         <div class="sub ${late ? "late" : ""}">${bits}</div>${noteLine(j.note)}${matText(j)}
       </div>
@@ -516,7 +526,7 @@ class HouseholdManagementCard extends HTMLElement {
         <div class="meta">${meta}</div>
         ${s.jobs.length ? s.jobs.map((j) => `<div class="row">
             <button class="tick ${j.done ? "on" : ""}" data-action="session-tick" data-id="${esc(j.id)}" data-done="${j.done ? 1 : 0}" aria-label="${j.done ? "Untick" : "Tick off"} ${esc(j.name)}">✓</button>
-            <div class="main" data-action="edit-job" data-id="${esc(j.id)}">
+            <div class="main" data-action="job-details" data-id="${esc(j.id)}">
               <div class="name ${j.done ? "done-name" : ""}">${esc(j.name)}${j.done ? this._initials(j.done_by) : this._initials(j.owner)}</div>
               <div class="sub">${[s.sticky ? "" : j.room, j.estimate_minutes ? estText(j.estimate_minutes) : "?", j.done && j.done_minutes ? `took ${durText(j.done_minutes)}` : ""].filter(Boolean).map(esc).join(" · ")}</div>
               ${j.done ? "" : matText(j)}
@@ -583,6 +593,7 @@ class HouseholdManagementCard extends HTMLElement {
     // stick to a room (BR-SES-12): it stays open until ended, one per room.
     this._picker = null;
     this._stagesFor = null;
+    this._detailFor = null;
     const taken = new Set((this._data.sessions || []).filter((x) => x.sticky).map((x) => x.area_id));
     const rooms = this._data.areas.filter((a) => !taken.has(a.area_id))
       .map((a) => `<option value="${esc(a.area_id)}">${esc(a.name)}</option>`).join("");
@@ -611,6 +622,7 @@ class HouseholdManagementCard extends HTMLElement {
     if (!s) return this._closeSheet();
     this._picker = sessionId;
     this._stagesFor = null;
+    this._detailFor = null;
     const d = this._data;
     const byId = new Map(d.jobs.map((j) => [j.id, j]));
     const inThis = new Set(s.jobs.map((j) => j.id));
@@ -700,6 +712,8 @@ class HouseholdManagementCard extends HTMLElement {
       }
       case "new-job":
         return this._jobSheet(null);
+      case "job-details":
+        return this._detailSheet(id);
       case "edit-job":
         return this._jobSheet(this._data.jobs.find((j) => j.id === id));
       case "save-job":
@@ -808,6 +822,49 @@ class HouseholdManagementCard extends HTMLElement {
     }
   }
 
+  _statusLine(job) {
+    if (job.status === "in_progress") return `In progress · started ${whenText(job.round_started)}`;
+    if (job.kind === "adhoc") return job.status === "needed" ? raisedText(job.raised_days) : "Not needed right now";
+    if (job.kind === "once") return job.status === "done" ? "Done · goes a week after" : addedText(job.raised_days);
+    return dueText(job.days_until_due);
+  }
+
+  _detailSheet(id) {
+    // BR-UI-06: a job's details, read-only. Nothing here changes it apart from the
+    // stage list, which opens the checklist; Edit turns the sheet into the editor.
+    const job = this._data.jobs.find((j) => j.id === id);
+    if (!job) return this._closeSheet();
+    this._picker = null;
+    this._stagesFor = null;
+    this._detailFor = id;
+    const person = (pid) => this._person(pid)?.name || "";
+    const ticked = new Set((job.stage_ticks || []).map((t) => t.stage));
+    const schedule = job.kind === "recurring"
+      ? `${everyText(job.every_days)}${job.lead_days != null ? ` · heads-up ${plural(job.lead_days, "day")} before` : ""}`
+      : KIND_LABEL[job.kind];
+    const rows = [
+      ["Schedule", esc(schedule)],
+      job.kind === "recurring" && job.next_due ? ["Next due", esc(`${fmtDay(job.next_due)}${job.due_override ? " (skipped or snoozed)" : ""}`)] : null,
+      ["Last done", esc(job.last_done ? `${fmtDay(job.last_done.slice(0, 10))}${job.last_done_by && person(job.last_done_by) ? ` by ${person(job.last_done_by)}` : ""}` : "Never")],
+      ["Room", esc(job.room || "No particular room")],
+      ["Done by", esc(job.owner ? person(job.owner) || job.owner : "Anyone")],
+      job.estimate_minutes ? ["Estimate", esc(estText(job.estimate_minutes))] : null,
+      job.stage_count ? ["Stages", `<ol data-action="stages" data-id="${esc(job.id)}" style="cursor:pointer" title="Open the stage checklist">${job.stages.map((n, i) =>
+        `<li class="${ticked.has(i) ? "ticked" : ""}">${ticked.has(i) ? "✓ " : ""}${esc(n)}${job.stage_waits?.[i] ? ` <span class="when">(${esc(waitText(job.stage_waits[i]))})</span>` : ""}${i === job.stage_number - 1 ? " ←" : ""}</li>`).join("")}</ol>`] : null,
+      job.materials?.length ? ["Materials", esc(job.materials.join(", "))] : null,
+      job.labels?.length ? ["Labels", esc(job.labels.map((l) => this._data.labels?.find((x) => x.label_id === l)?.name || l).join(", "))] : null,
+      job.session ? ["Session", esc(job.session)] : null,
+      job.note ? ["Notes", esc(job.note), "pre"] : null,
+    ].filter(Boolean);
+    this.shadowRoot.getElementById("dlg").innerHTML = `
+      <h2>${esc(job.name)}${this._initials(job.owner)}</h2>
+      <div class="sub">${esc(this._statusLine(job))}</div>
+      <dl>${rows.map(([k, v, cls]) => `<dt>${k}</dt><dd${cls ? ` class="${cls}"` : ""}>${v}</dd>`).join("")}</dl>
+      <div class="row2"><button class="btn" data-action="close">Close</button>
+        <button class="btn primary" data-action="edit-job" data-id="${esc(job.id)}">Edit</button></div>`;
+    this.shadowRoot.getElementById("sheet").hidden = false;
+  }
+
   _stageSheet(id) {
     // BR-STAGE-11: every stage with who ticked it and when. Tapping an unticked one
     // ticks it and those before it; tapping a ticked one steps back to it. Straight
@@ -815,6 +872,7 @@ class HouseholdManagementCard extends HTMLElement {
     const job = this._data.jobs.find((j) => j.id === id);
     if (!job || !job.stage_count) return this._closeSheet();
     this._picker = null;
+    this._detailFor = null;
     this._stagesFor = id;
     const ticks = job.stage_ticks?.length ? job.stage_ticks : job.finished_ticks || [];
     const byStage = new Map(ticks.map((t) => [t.stage, t]));
@@ -836,13 +894,14 @@ class HouseholdManagementCard extends HTMLElement {
       <h2>${esc(job.name)}</h2>
       <div class="sub">${esc(head)}</div>
       ${rows}
-      <div class="row2"><button class="btn" data-action="edit-job" data-id="${esc(id)}">Edit job</button>
+      <div class="row2"><button class="btn" data-action="job-details" data-id="${esc(id)}">Details</button>
         <button class="btn primary" data-action="close">Done</button></div>`;
     this.shadowRoot.getElementById("sheet").hidden = false;
   }
 
   _jobSheet(job) {
     this._stagesFor = null;
+    this._detailFor = null;
     const d = this._data;
     const areas = d.areas.map((a) => `<option value="${esc(a.area_id)}" ${job?.area_id === a.area_id ? "selected" : ""}>${esc(a.name)}</option>`).join("");
     const people = d.people.map((p) => `<option value="${esc(p.entity_id)}" ${(job ? job.owner : this._owner()) === p.entity_id ? "selected" : ""}>${esc(p.name)}</option>`).join("");
@@ -854,10 +913,7 @@ class HouseholdManagementCard extends HTMLElement {
       adhoc: "No schedule: raise it when it needs doing, and it goes quiet again once it's done.",
       once: "Just this once: it's needed from now, and a week after it's done it disappears.",
     };
-    const status = !job ? "" : job.kind === "adhoc"
-      ? (job.status === "needed" ? raisedText(job.raised_days) : "Not needed right now")
-      : job.kind === "once" ? (job.status === "done" ? "Done · goes a week after" : addedText(job.raised_days))
-      : dueText(job.days_until_due);
+    const status = job ? this._statusLine(job) : "";
     this._picker = null;
     this.shadowRoot.getElementById("dlg").innerHTML = `
       <h2>${job ? "Edit job" : "New job"}</h2>
@@ -895,7 +951,8 @@ class HouseholdManagementCard extends HTMLElement {
         <button class="btn" data-action="skip" data-id="${esc(job.id)}" title="Move it one interval on without doing it">Skip this time</button>
         <button class="btn" data-action="snooze" data-id="${esc(job.id)}" title="Push this due date out 3 days">Snooze 3 days</button></div>` : ""}
       <div class="row2">
-        ${job ? `<button class="btn danger" data-action="delete-job" data-id="${esc(job.id)}">Delete</button>` : `<button class="btn" data-action="close">Cancel</button>`}
+        ${job ? `<button class="btn danger" data-action="delete-job" data-id="${esc(job.id)}">Delete</button>
+          <button class="btn" data-action="job-details" data-id="${esc(job.id)}">Cancel</button>` : `<button class="btn" data-action="close">Cancel</button>`}
         <button class="btn primary" data-action="save-job" data-id="${esc(job?.id || "")}">${job ? "Save" : "Add job"}</button>
       </div>`;
     const sel = this.shadowRoot.getElementById("f-every");
@@ -981,6 +1038,7 @@ class HouseholdManagementCard extends HTMLElement {
   _closeSheet() {
     this._picker = null;
     this._stagesFor = null;
+    this._detailFor = null;
     this.shadowRoot.getElementById("sheet").hidden = true;
     this.shadowRoot.getElementById("dlg").innerHTML = "";
   }
