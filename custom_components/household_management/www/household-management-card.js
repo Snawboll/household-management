@@ -24,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.12.0";
+const VERSION = "0.12.1";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -32,6 +32,7 @@ const TIME_PRESETS = [[null, "No limit"], [30, "30 min"], [60, "1 h"], [90, "1½
 const VIEW_KEY = "household-management-card:view"; // "rooms" (default) or "due", per browser
 const FILTER_KEY = "household-management-card:filter"; // BR-UI-05: per browser, per owner tab
 const NONE = "__none"; // filter value: no owner / no room
+const COLLAPSE_KEY = "household-management-card:collapsed"; // BR-UI-09: per browser, per owner tab
 const STATUS_FILTER = [["todo", "To do"], ["progress", "In progress"], ["soon", "Coming up"], ["done", "Done"], ["idle", "Not needed"]];
 const todo = (j) => j.status === "due" || j.status === "needed" || j.status === "in_progress";
 const statusMatch = { todo, progress: (j) => j.status === "in_progress", soon: (j) => j.status === "soon",
@@ -106,7 +107,10 @@ const STYLE = `
   .body { padding: 0 8px 12px; }
   .ghead { display: flex; align-items: center; gap: 8px; padding: 12px 8px 6px; font-weight: 600; color: var(--secondary-text-color); font-size: .85em; text-transform: uppercase; letter-spacing: .03em; }
   .ghead .count { margin-left: auto; font-weight: 400; text-transform: none; }
-  .ghead.click { cursor: pointer; user-select: none; }
+  .ghead.click { cursor: pointer; user-select: none; border-radius: 8px; }
+  .ghead.click:hover { background: var(--secondary-background-color); }
+  .chev-s { width: 1em; display: inline-block; }
+  .room h3.click { cursor: pointer; user-select: none; }
   .row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 12px; min-height: 52px; }
   .row:hover { background: var(--secondary-background-color); }
   .row .main { flex: 1; min-width: 0; cursor: pointer; }
@@ -240,6 +244,7 @@ class HouseholdManagementCard extends HTMLElement {
     this._data = null;
     this._showAll = false;
     this._filter = {};
+    this._collapsed = new Set();
     try {
       this._view = localStorage.getItem(VIEW_KEY) === "due" ? "due" : "rooms";
     } catch (_e) {
@@ -259,6 +264,30 @@ class HouseholdManagementCard extends HTMLElement {
     } catch (_e) {
       this._filter = {};
     }
+    try {
+      this._collapsed = new Set(JSON.parse(localStorage.getItem(this._collapseKey()) || "[]"));
+    } catch (_e) {
+      this._collapsed = new Set();
+    }
+  }
+
+  _collapseKey() {
+    return `${COLLAPSE_KEY}:${this._config?.owner || "all"}`;
+  }
+
+  _saveCollapsed() {
+    try {
+      localStorage.setItem(this._collapseKey(), JSON.stringify([...this._collapsed]));
+    } catch (_e) {
+      // storage blocked: it just isn't remembered
+    }
+  }
+
+  _head(key, title, count) {
+    // BR-UI-09: a section header that folds its section away; the counts stay visible.
+    const open = !this._collapsed.has(key);
+    return `<div class="ghead click" data-action="collapse" data-key="${esc(key)}" role="button" tabindex="0" aria-expanded="${open}">
+      <span class="chev-s">${open ? "▾" : "▸"}</span>${title}<span class="count">${count}</span></div>`;
   }
 
   _filterKey() {
@@ -430,6 +459,7 @@ class HouseholdManagementCard extends HTMLElement {
     let html = `<div class="filters" role="group" aria-label="Filter jobs">
       <button class="btn small ${n ? "primary" : ""}" data-action="filter-toggle" aria-expanded="${!!this._showFilter}">Filter${n ? ` · ${n}` : ""} ${this._showFilter ? "▴" : "▾"}</button>`;
     if (n) html += `<button class="btn small" data-action="filter-clear">Clear</button>`;
+    html += `<button class="btn small" data-action="collapse-all" style="margin-left:auto">Collapse all</button>`;
     if (!this._showFilter) return html + `</div>`;
     if (!this._owner()) html += sel("owner", "Person", [...d.people.map((p) => [p.entity_id, p.name]), [NONE, "Nobody"]]);
     html += sel("room", "Room", [...d.areas.map((a) => [a.area_id, a.name]), [NONE, "No room"]]);
@@ -478,6 +508,13 @@ class HouseholdManagementCard extends HTMLElement {
     const draft = typing?.value || "";
     const focused = this.shadowRoot.activeElement?.id === "task-name";
     body.innerHTML = html;
+    // The Collapse all button reads Expand all once every section shown is folded.
+    const heads = [...body.querySelectorAll(".ghead[data-action=collapse]")];
+    const all = body.querySelector("[data-action=collapse-all]");
+    if (all) {
+      all.hidden = !heads.length;
+      all.textContent = heads.length && heads.every((h) => h.getAttribute("aria-expanded") === "false") ? "Expand all" : "Collapse all";
+    }
     const fresh = body.querySelector("#task-name");
     if (fresh && draft) fresh.value = draft;
     if (fresh && focused) fresh.focus();
@@ -493,8 +530,9 @@ class HouseholdManagementCard extends HTMLElement {
       const jobs = g.job_ids.map((id) => byId.get(id)).filter(Boolean);
       if (!jobs.length) return "";
       const count = jobs.filter(todo).length;
-      return `<div class="ghead">${esc(g.room || "No room")}<span class="count">${count ? `${count} to do · ` : ""}${jobs.length}</span></div>`
-        + jobs.map((j) => this._jobRow(j, false)).join("");
+      const key = `room:${g.area_id || NONE}`;
+      return this._head(key, esc(g.room || "No room"), `${count ? `${count} to do · ` : ""}${jobs.length}`)
+        + (this._collapsed.has(key) ? "" : jobs.map((j) => this._jobRow(j, false)).join(""));
     }).join("");
   }
 
@@ -507,9 +545,9 @@ class HouseholdManagementCard extends HTMLElement {
     const due = jobs.filter((j) => started(j) || (adhoc(j) ? j.status === "needed" : j.days_until_due <= 0));
     const soon = jobs.filter((j) => !started(j) && !adhoc(j) && j.days_until_due > 0 && j.days_until_due <= SOON_DAYS);
     const later = jobs.filter((j) => !started(j) && (adhoc(j) ? j.status !== "needed" : j.days_until_due > SOON_DAYS));
-    let html = `<div class="ghead">Due now<span class="count">${due.length}</span></div>`;
-    html += due.length ? due.map((j) => this._jobRow(j)).join("") : `<div class="empty">Nothing due. Nice.</div>`;
-    if (soon.length) html += `<div class="ghead">Coming up<span class="count">${soon.length}</span></div>${soon.map((j) => this._jobRow(j)).join("")}`;
+    let html = this._head("due:now", "Due now", due.length);
+    if (!this._collapsed.has("due:now")) html += due.length ? due.map((j) => this._jobRow(j)).join("") : `<div class="empty">Nothing due. Nice.</div>`;
+    if (soon.length) html += this._head("due:soon", "Coming up", soon.length) + (this._collapsed.has("due:soon") ? "" : soon.map((j) => this._jobRow(j)).join(""));
     if (later.length) {
       html += `<div class="ghead click" data-action="toggle-all">${this._showAll ? "▾" : "▸"} Later<span class="count">${later.length}</span></div>`;
       if (this._showAll) html += later.map((j) => this._jobRow(j)).join("");
@@ -588,9 +626,10 @@ class HouseholdManagementCard extends HTMLElement {
         ? `📌 Stays open · started ${esc(ago(daysSince(s.started)))} · ${this._timeLine(s)}`
         : `Started ${esc(ago(daysSince(s.started)))}${s.started_by && this._person(s.started_by) ? ` by ${esc(this._person(s.started_by).name)}` : ""} · ${this._timeLine(s)}`;
       html += `<div class="room session" data-session="${esc(s.id)}">
-        <h3>${s.sticky ? "🏠" : "📋"} ${esc(s.name)}<span class="chip ${s.done && s.done === s.total ? "active" : ""}">${s.done}/${s.total}</span></h3>
+        <h3 class="click" data-action="collapse" data-key="session:${esc(s.id)}" role="button" tabindex="0" aria-expanded="${!this._collapsed.has(`session:${s.id}`)}"><span class="chev-s">${this._collapsed.has(`session:${s.id}`) ? "▸" : "▾"}</span>${s.sticky ? "🏠" : "📋"} ${esc(s.name)}<span class="chip ${s.done && s.done === s.total ? "active" : ""}">${s.done}/${s.total}</span></h3>
         <div class="bar"><span style="width:${pct}%"></span></div>
         <div class="meta">${meta}</div>
+        ${this._collapsed.has(`session:${s.id}`) ? "" : `
         ${s.jobs.length ? s.jobs.map((j) => `<div class="row">
             <button class="tick ${j.done ? "on" : ""}" data-action="session-tick" data-id="${esc(j.id)}" data-done="${j.done ? 1 : 0}" aria-label="${j.done ? "Untick" : "Tick off"} ${esc(j.name)}">✓</button>
             <div class="main" data-action="job-details" data-id="${esc(j.id)}">
@@ -606,7 +645,7 @@ class HouseholdManagementCard extends HTMLElement {
           <button class="btn" data-action="session-pick" data-id="${esc(s.id)}">＋ Add jobs</button>
           <button class="btn" data-action="session-edit" data-id="${esc(s.id)}">Rename</button>
           <button class="btn ${s.total && s.done === s.total ? "primary" : ""}" data-action="session-end" data-id="${esc(s.id)}" ${s.sticky ? 'data-confirm="1"' : ""}>End session</button>
-        </div></div>`;
+        </div>`}</div>`;
     }
     return html;
   }
@@ -891,6 +930,21 @@ class HouseholdManagementCard extends HTMLElement {
         this._filter = { ...this._filter, [el.dataset.key]: el.value || undefined };
         this._saveFilter();
         return this._render();
+      case "collapse": {
+        const key = el.dataset.key;
+        if (this._collapsed.has(key)) this._collapsed.delete(key);
+        else this._collapsed.add(key);
+        this._saveCollapsed();
+        return this._render();
+      }
+      case "collapse-all": {
+        // Fold or unfold every section of the jobs list as it's shown now.
+        const keys = [...this.shadowRoot.querySelectorAll("#body .ghead[data-action=collapse]")].map((h) => h.dataset.key);
+        const fold = keys.some((k) => !this._collapsed.has(k));
+        for (const k of keys) fold ? this._collapsed.add(k) : this._collapsed.delete(k);
+        this._saveCollapsed();
+        return this._render();
+      }
       case "filter-toggle":
         this._showFilter = !this._showFilter;
         return this._render();

@@ -65,11 +65,21 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   // Jobs are grouped by room by default, in area name order, "No room" last (BR-JOB-05).
   await expect(/By room/, "loaded");
   await expect(/No room/, "no-room group");
-  const heads = await card.evaluate((el) => [...el.shadowRoot.querySelectorAll("#body .ghead")].map((h) => h.firstChild.textContent.trim()));
+  const heads = await card.evaluate((el) => [...el.shadowRoot.querySelectorAll("#body .ghead")].map((h) => h.querySelector(".chev-s").nextSibling.textContent.trim()));
   if (heads.slice(0, 4).join("|") !== "Bathroom|Kitchen|Main bedroom|No room") throw new Error("room groups out of order: " + heads.join("|"));
   const injected = await card.evaluate((el) => !!el.shadowRoot.querySelector("#body b"));
   if (injected) throw new Error("HTML injection: a job name rendered as markup");
   await shot("1-jobs-by-room");
+
+  // Sections fold away and stay folded (BR-UI-09).
+  await click('#body .ghead[data-key^="room:"]'); // the first room
+  if ((await card.locator("#body .ghead[aria-expanded=false]").count()) !== 1) throw new Error("room didn't fold");
+  await click("[data-action=collapse-all]");
+  await expect(/Expand all/, "all folded");
+  if (await card.locator("#body .row").count()) throw new Error("rows still showing when all folded");
+  await shot("1c-all-folded");
+  await click("[data-action=collapse-all]");
+  await expect(/Collapse all/, "all open again");
 
   // The 0.4.0 view is one tap away.
   await click("[data-action=view][data-view=due]");
