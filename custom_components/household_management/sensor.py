@@ -72,6 +72,8 @@ class JobSensor(JobEntity, SensorEntity):
             "stage_waits": list(job.get("stage_waits") or []),
             "stage_ready_at": d["stage_ready_at"],
             "round_started": d["round_started"],
+            "overdue": d["overdue"],
+            "routine": d["routine"],
             "stage_held": d["stage_held"],
             "stage_hold_reason": d["stage_hold_reason"],
             "stage_hold_until": d["stage_hold_until"],

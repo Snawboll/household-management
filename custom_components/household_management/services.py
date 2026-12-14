@@ -156,6 +156,12 @@ def _raise_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[s
     return _on_targets(m, d, lambda model, ref: model.raise_job(ref))
 
 
+def _fresh_start(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    # BR-JOB-02: never-done jobs spread across their first interval from today.
+    moved = m.run(lambda model: [(j["name"], j["due_override"]) for j in model.fresh_start()])
+    return {"moved": len(moved), "jobs": [{"name": n, "next_due": d} for n, d in moved]}
+
+
 def _skip_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
     return _on_targets(m, d, lambda model, ref: model.skip_job(ref))
 
@@ -259,6 +265,7 @@ SERVICES: dict[str, tuple[dict | vol.Schema, Handler]] = {
     "start_timer": (JOB, _start_timer),
     "stop_timer": ({**JOB, vol.Optional("complete", default=False): cv.boolean, vol.Optional("minutes"): MINUTES}, _stop_timer),
     "cancel_timer": (JOB, _cancel_timer),
+    "fresh_start": ({}, _fresh_start),
     "skip_job": (_targeted({}), _skip_job),
     "snooze_job": (_targeted({vol.Optional("days"): SNOOZE}), _snooze_job),
     "start_session": (

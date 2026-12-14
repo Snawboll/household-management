@@ -24,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.13.0";
+const VERSION = "0.14.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -75,8 +75,10 @@ const esc = (v) =>
 const fmtDay = (iso) =>
   iso ? new Date(iso + "T00:00:00").toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short" }) : "";
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const dueText = (d) =>
-  d < -1 ? `${-d} days overdue` : d === -1 ? "1 day overdue" : d === 0 ? "Due today" : d === 1 ? "Due tomorrow" : `In ${d} days`;
+// BR-DUE-07: "overdue" only once late by a big share of the interval; before that, "Due now".
+const dueText = (d, overdue = true) =>
+  d < 0 && !overdue ? "Due now" : d < -1 ? `${-d} days overdue` : d === -1 ? "1 day overdue" : d === 0 ? "Due today" : d === 1 ? "Due tomorrow" : `In ${d} days`;
+const dueOf = (j) => dueText(j.days_until_due, j.overdue);
 const ago = (days) =>
   days === null || days === undefined ? "" : days <= 0 ? "today" : days === 1 ? "yesterday" : days < 14 ? `${days} days ago`
     : days < 60 ? `${Math.round(days / 7)} weeks ago` : days < 730 ? `${Math.round(days / 30)} months ago` : `${Math.round(days / 365)} years ago`;
@@ -128,8 +130,9 @@ const STYLE = `
   .tick:hover { border-color: var(--success-color, #43a047); color: var(--success-color, #43a047); }
   .tick.on { background: var(--success-color, #43a047); border-color: var(--success-color, #43a047); color: #fff; }
   .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
-  .dot.due { background: var(--error-color, #db4437); }
-  .dot.soon { background: var(--warning-color, #f59e0b); }
+  .dot.due { background: var(--warning-color, #f59e0b); }
+  .dot.due.over { background: var(--error-color, #db4437); }
+  .dot.soon { background: none; border: 2px solid var(--warning-color, #f59e0b); width: 6px; height: 6px; }
   .dot.done { background: var(--success-color, #43a047); }
   .dot.needed { background: var(--primary-color); }
   .dot.idle { background: var(--divider-color); border: 1px solid var(--secondary-text-color); }
@@ -179,8 +182,22 @@ const STYLE = `
   .det-head h2 { flex: 1; min-width: 0; font-size: 1.45em; line-height: 1.2; margin: 0; overflow-wrap: anywhere; }
   .schip { --c: var(--primary-color); flex: none; margin-top: 3px; padding: 4px 12px; border-radius: 999px; font-size: .8em; font-weight: 600; white-space: nowrap;
     color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); }
-  .schip.late, .schip.due { --c: var(--error-color, #db4437); }
-  .schip.soon { --c: var(--warning-color, #f59e0b); }
+  .schip.late { --c: var(--error-color, #db4437); }
+  .schip.due, .schip.soon { --c: var(--warning-color, #f59e0b); }
+  .fresh { display: flex; align-items: center; gap: 12px; margin: 4px 0 12px; padding: 10px 12px; border-radius: 12px;
+    background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
+  .fresh span { flex: 1; }
+  .strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 4px 0 12px; }
+  .rt { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--secondary-background-color);
+    border-left: 4px solid var(--divider-color); min-width: 0; }
+  .rt.due, .rt.in_progress { border-left-color: var(--warning-color, #f59e0b); }
+  .rt.over { border-left-color: var(--error-color, #db4437); }
+  .rt.done { opacity: .65; border-left-color: var(--success-color, #43a047); }
+  .rt .main { flex: 1; min-width: 0; cursor: pointer; }
+  .rt .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rt .sub { font-size: .85em; color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rt .tick { width: 36px; height: 36px; flex: none; }
+  .lane { margin: 16px 0 4px; font-size: .8em; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--primary-color); }
   .schip.done { --c: var(--success-color, #43a047); }
   .schip.idle { --c: var(--secondary-text-color); }
   .det-sched { color: var(--secondary-text-color); font-size: .9em; margin: 4px 0 12px; }
@@ -507,8 +524,27 @@ class HouseholdManagementCard extends HTMLElement {
           <button class="${on("rooms")}" data-action="view" data-view="rooms" aria-pressed="${this._view === "rooms"}">By room</button>
           <button class="${on("due")}" data-action="view" data-view="due" aria-pressed="${this._view === "due"}">By due date</button></div>`;
       html += this._filterBar();
-      html += !jobs.length ? `<div class="empty">No jobs match the filter.</div>`
-        : this._view === "due" ? this._dueView() : this._roomView();
+      // BR-JOB-02: never-done jobs all due at once get a one-tap fresh start.
+      if (d.fresh_start_count >= 3 && !this._owner()) {
+        html += `<div class="fresh"><span>${d.fresh_start_count} jobs you haven't done yet are all due now.</span>
+          <button class="btn primary" data-action="fresh-start" title="Spread them across their first interval, on the quietest days">Spread them out</button></div>`;
+      }
+      // BR-UI-10: three lanes: routines (weekly or more often) as a tick strip,
+      // then the regular jobs, then staged projects.
+      const routines = jobs.filter((j) => j.routine);
+      const projects = jobs.filter((j) => !j.routine && j.stage_count);
+      const rest = jobs.filter((j) => !j.routine && !j.stage_count);
+      if (!jobs.length) html += `<div class="empty">No jobs match the filter.</div>`;
+      if (routines.length) html += this._routineStrip(routines);
+      if (rest.length) {
+        if (routines.length || projects.length) html += `<div class="lane">Jobs</div>`;
+        html += this._view === "due" ? this._dueView(rest) : this._roomView(rest);
+      }
+      if (projects.length) {
+        const count = projects.filter(todo).length;
+        html += this._head("lane:projects", "Projects", `${count ? `${count} to do · ` : ""}${projects.length}`)
+          + (this._collapsed.has("lane:projects") ? "" : projects.map((j) => this._jobRow(j)).join(""));
+      }
     }
     const body = this.shadowRoot.getElementById("body");
     const typing = body.querySelector("#task-name");
@@ -527,11 +563,31 @@ class HouseholdManagementCard extends HTMLElement {
     if (fresh && focused) fresh.focus();
   }
 
-  _roomView() {
+  _routineStrip(list) {
+    // BR-UI-10: what's due first, then coming up, then done for now. A tick does the
+    // job (or its current stage); the name opens its details.
+    const today = (j) => j.status !== "due" && j.status !== "in_progress" && j.last_done && daysSince(j.last_done) === 0;
+    const order = (j) => (today(j) ? 3 : j.status === "due" || j.status === "in_progress" ? 0 : j.status === "soon" ? 1 : 2);
+    const sorted = [...list].sort((a, b) => order(a) - order(b));
+    const count = list.filter(todo).length;
+    let html = this._head("lane:routines", "Routines", `${count ? `${count} to do · ` : ""}${list.length}`);
+    if (this._collapsed.has("lane:routines")) return html;
+    return html + `<div class="strip">${sorted.map((j) => {
+      const sub = j.stage_count && j.status === "in_progress" ? stageText(j)
+        : today(j) ? `✓ ${whenText(j.last_done)}` : j.status === "done" ? `Next ${fmtDay(j.next_due)}` : dueOf(j);
+      const label = j.stage_count ? `Tick off ${j.stage_name} for ${j.name}` : `Mark ${j.name} done`;
+      return `<div class="rt ${today(j) ? "done" : esc(j.status)}${j.overdue ? " over" : ""}">
+        <div class="main" data-action="job-details" data-id="${esc(j.id)}" role="button" tabindex="0">
+          <div class="name">${esc(j.name)}${this._initials(j.owner)}</div><div class="sub">${esc(sub)}</div></div>
+        <button class="tick" data-action="done" data-id="${esc(j.id)}" aria-label="${esc(label)}">✓</button></div>`;
+    }).join("")}</div>`;
+  }
+
+  _roomView(list) {
     // BR-JOB-05: by room (area name order), "No room" last. The order inside each room
     // comes from the integration: due, needed, soon, the rest, then idle ad hoc jobs.
     const d = this._data;
-    const byId = new Map(this._jobs().map((j) => [j.id, j]));
+    const byId = new Map(list.map((j) => [j.id, j]));
     const groups = d.job_groups || [{ area_id: null, room: null, job_ids: d.jobs.map((j) => j.id) }];
     return groups.map((g) => {
       const jobs = g.job_ids.map((id) => byId.get(id)).filter(Boolean);
@@ -543,10 +599,10 @@ class HouseholdManagementCard extends HTMLElement {
     }).join("");
   }
 
-  _dueView() {
+  _dueView(list) {
     // The 0.4.0 view. Needed ad hoc and once-off jobs count as due now; idle and
     // done ones sit under Later.
-    const jobs = this._jobs(); // already in order: due, needed, soon, the rest, idle, done once-off
+    const jobs = list; // already in order: due, needed, soon, the rest, idle, done once-off
     const adhoc = (j) => j.kind !== "recurring";
     const started = (j) => j.status === "in_progress"; // BR-STAGE-09: with what's due, however far off
     const due = jobs.filter((j) => started(j) || (adhoc(j) ? j.status === "needed" : j.days_until_due <= 0));
@@ -579,15 +635,15 @@ class HouseholdManagementCard extends HTMLElement {
     } else if (adhoc) {
       when = idle ? (j.last_done ? `Not needed · done ${ago(daysSince(j.last_done))}` : "Not needed") : raisedText(j.raised_days);
     } else {
-      late = j.days_until_due < 0;
-      when = j.days_until_due <= SOON_DAYS ? dueText(j.days_until_due) : `Next ${fmtDay(j.next_due)}`;
+      late = !!j.overdue;
+      when = j.days_until_due <= SOON_DAYS ? dueOf(j) : `Next ${fmtDay(j.next_due)}`;
     }
     const bits = [when, showRoom && j.room, once || adhoc ? KIND_LABEL[j.kind] : everyText(j.every_days), estText(j.estimate_minutes)]
       .filter(Boolean).map(esc).join(" · ")
       + (j.stage_count && !gone ? ` · <button class="stage" data-action="stages" data-id="${esc(j.id)}" aria-label="Stages of ${esc(j.name)}">${esc(stageText(j))}</button>` : "");
     const tickLabel = j.stage_count ? `Tick off ${j.stage_name} for ${j.name}` : `Mark ${j.name} done`;
     return `<div class="row">
-      <span class="dot ${esc(j.status)}"></span>
+      <span class="dot ${esc(j.status)}${j.overdue ? " over" : ""}"></span>
       <div class="main" data-action="job-details" data-id="${esc(j.id)}">
         <div class="name ${gone ? "done-name" : ""}">${esc(j.name)}${this._initials(j.owner)}${j.session ? `<span class="tag">${esc(j.session)}</span>` : ""}${j.timer_started ? `<span class="tag run">⏱ ${esc(elapsed(j.timer_started))}</span>` : ""}</div>
         <div class="sub ${late ? "late" : ""}">${bits}</div>${noteLine(j.note)}${matText(j)}
@@ -746,7 +802,7 @@ class HouseholdManagementCard extends HTMLElement {
       return `<div class="ghead">${esc(g.room || "No room")}</div>` + jobs.map((j) => {
         const on = inThis.has(j.id);
         const elsewhere = !on && j.session_id;
-        const status = j.kind === "recurring" ? (j.status === "done" ? `Next ${fmtDay(j.next_due)}` : dueText(j.days_until_due))
+        const status = j.kind === "recurring" ? (j.status === "done" ? `Next ${fmtDay(j.next_due)}` : dueOf(j))
           : j.kind === "once" ? addedText(j.raised_days) : j.status === "needed" ? raisedText(j.raised_days) : "Not needed";
         let fit = "";
         if (!on && !elsewhere && left !== null && left !== undefined && j.estimate_minutes) {
@@ -944,6 +1000,11 @@ class HouseholdManagementCard extends HTMLElement {
         this._saveCollapsed();
         return this._render();
       }
+      case "fresh-start": {
+        const r = await this._call("fresh_start");
+        if (r) this._toast(`Spread ${r.moved} ${r.moved === 1 ? "job" : "jobs"} across their first interval`);
+        return;
+      }
       case "collapse-all": {
         // Fold or unfold every section of the jobs list as it's shown now.
         const keys = [...this.shadowRoot.querySelectorAll("#body .ghead[data-action=collapse]")].map((h) => h.dataset.key);
@@ -978,7 +1039,7 @@ class HouseholdManagementCard extends HTMLElement {
     if (job.status === "in_progress") return `In progress · started ${whenText(job.round_started)}`;
     if (job.kind === "adhoc") return job.status === "needed" ? raisedText(job.raised_days) : "Not needed right now";
     if (job.kind === "once") return job.status === "done" ? "Done · goes a week after" : addedText(job.raised_days);
-    return dueText(job.days_until_due);
+    return dueOf(job);
   }
 
   _statusChip(job) {
@@ -987,7 +1048,8 @@ class HouseholdManagementCard extends HTMLElement {
     if (job.kind === "adhoc") return job.status === "needed" ? ["", "Needed"] : ["idle", "Not needed"];
     if (job.kind === "once") return job.status === "done" ? ["done", "Done"] : ["", "To do"];
     const d = job.days_until_due;
-    if (d < 0) return ["late", d === -1 ? "1 day overdue" : `${-d} days overdue`];
+    if (d < 0 && job.overdue) return ["late", d === -1 ? "1 day overdue" : `${-d} days overdue`];
+    if (d < 0) return ["due", "Due now"];
     if (d === 0) return ["due", "Due today"];
     if (job.status === "soon") return ["soon", d === 1 ? "Due tomorrow" : `Due in ${d} days`];
     return ["done", "Up to date"]; // done for now: the next due date is in the facts

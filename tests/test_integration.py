@@ -631,6 +631,16 @@ async def test_hold_and_release_stage(hass, sydney, entry):  # BR-STAGE-12
         await call(hass, "hold_stage", job="Bins")
 
 
+async def test_fresh_start_action(hass, sydney, entry):  # BR-JOB-02
+    for i in range(3):
+        await call(hass, "add_job", name=f"Job {i}", every_days=30)
+    reply = await hass.services.async_call(DOMAIN, "fresh_start", {}, blocking=True, return_response=True)
+    assert reply["moved"] == 3 and len({j["next_due"] for j in reply["jobs"]}) == 3
+    await hass.async_block_till_done()
+    attrs = hass.states.get("sensor.job_0").attributes
+    assert attrs["overdue"] is False and attrs["routine"] is False
+
+
 async def test_timer_actions(hass, sydney, entry, people):  # BR-TIME, AT-14
     """Start, stop and cancel through actions; the timer is stored, so it survives a reload."""
     await call(hass, "add_job", name="Oven", every_days=90)

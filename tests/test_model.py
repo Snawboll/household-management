@@ -824,3 +824,42 @@ def test_a_hold_nothing_releases_lapses(model, clock):  # BR-STAGE-12
     clock.advance(1)
     d = model.describe_job(job)
     assert not d["stage_held"] and d["stage_hold_reason"] is None
+
+
+def test_new_jobs_start_spread_out(model, clock):  # BR-JOB-02
+    first = model.add_job("Mop", 7)
+    second = model.add_job("Dust", 7)
+    third = model.add_job("Windows", 30)
+    today = clock.today()
+    assert model.next_due(first) == today and model.next_due(second) == today + timedelta(days=1)
+    assert model.next_due(third) == today  # routines and longer jobs are spread separately
+    model.add_job("Bins", 7, last_done=clock.now())  # done before: due from then
+    assert model.add_job("Feed the cat", 1)["due_override"] == today.isoformat()
+
+
+def test_fresh_start_spreads_never_done_jobs(model, clock):  # BR-JOB-02
+    jobs = [model.add_job(f"Job {i}", 30) for i in range(4)]
+    done = model.add_job("Done one", 30, last_done=clock.now())
+    for j in jobs:
+        j["due_override"] = None  # as made before 0.14: all due at once
+    clock.advance(10)
+    assert model.fresh_start_count() == 4
+    moved = model.fresh_start()
+    assert done not in moved and len(moved) == 4
+    days = sorted(model.next_due(j) for j in jobs)
+    assert len(set(days)) == 4 and days[0] >= clock.today() and days[-1] < clock.today() + timedelta(days=30)
+    assert model.fresh_start_count() == 1  # the one placed on today
+
+
+def test_overdue_is_in_proportion(model, clock):  # BR-DUE-07
+    weekly = model.add_job("Weekly", 7, last_done=clock.now())
+    yearly = model.add_job("Yearly", 365, last_done=clock.now())
+    clock.advance(8)  # weekly a day late
+    assert model.status(weekly) == m.DUE and not model.is_overdue(weekly)
+    clock.advance(1)  # two days late
+    assert model.is_overdue(weekly) and model.describe_job(weekly)["overdue"]
+    clock.advance(365 - 9 + 14)  # yearly two weeks late: due, not overdue
+    assert model.status(yearly) == m.DUE and not model.is_overdue(yearly)
+    clock.advance(92 - 14)
+    assert model.is_overdue(yearly)
+    assert model.describe_job(weekly)["routine"] and not model.describe_job(yearly)["routine"]

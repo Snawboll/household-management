@@ -45,8 +45,9 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
     hass.states.async_set("person.sam", "home", {"friendly_name": "Sam"})
     now = dt_util.now()
     for name, every, room, owner, ago in (
-        ("Change the sheets", 7, "Main bedroom", "person.alex", 8),
-        ("Wipe out the fridge", 7, "Kitchen", None, 5),
+        ("Change the sheets", 8, "Main bedroom", "person.alex", 11),
+        ("Wipe out the fridge", 8, "Kitchen", None, 6),
+        ("Feed the cat", 1, None, None, 2),
         ("Clean the shower screen", 14, "Bathroom", "person.sam", 13),
         ("Clear the gutters", 90, None, None, 10),
         ("<b>Hack</b>", 30, None, None, 1),

@@ -27,6 +27,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import re
 from datetime import date, datetime, timedelta
+import math
 from typing import Any
 import uuid
 
@@ -49,6 +50,10 @@ TIMER_STALE_HOURS = 12  # a timer running longer records nothing (BR-TIME-06)
 HOLD_MAX_HOURS = 24  # a hold nothing releases lapses after this (BR-STAGE-12)
 MEASURED_MIN_RUNS, MEASURED_OF_LAST = 3, 5  # measured time: median of the last 5 timed runs, from 3 (BR-TIME-07)
 MAX_SNOOZE_DAYS, DEFAULT_SNOOZE_DAYS = 30, 3  # BR-SKIP-03
+# BR-DUE-07: a job is overdue (red) only once it's late by a quarter of its interval,
+# and at least 2 days: weekly after 2 days, monthly after 8, yearly after 92.
+OVERDUE_SHARE, OVERDUE_MIN_DAYS = 0.25, 2
+ROUTINE_MAX_DAYS = 7  # BR-UI-10: recurring every week or more often is a routine
 
 # Job kinds (BR-JOB-01, BR-ADHOC-01)
 RECURRING = "recurring"
@@ -463,8 +468,58 @@ class HouseholdModel:
             "last_round": None,
         }
         job["stages"], job["stage_waits"] = self._stages(stages)
+        if kind == RECURRING and not last_done:  # BR-JOB-02: a fresh start
+            job["due_override"] = self._quiet_day(job).isoformat()
         self.jobs.append(job)
         return job
+
+    # ------------------------------------------------------- fresh start
+
+    @staticmethod
+    def is_routine(job: dict[str, Any]) -> bool:
+        return job.get("kind") == RECURRING and (job.get("every_days") or 0) <= ROUTINE_MAX_DAYS
+
+    def _quiet_day(self, job: dict[str, Any], planned: dict[date, int] | None = None,
+                   skip: set[str] | None = None) -> date:
+        """BR-JOB-02: the first due date of a job never done: the day within its first
+        interval (from today) with the fewest other jobs of its kind (routine or not)
+        due, the earliest of those. A daily job is due today."""
+        today = self._today()
+        window = [today + timedelta(days=i) for i in range(job["every_days"])]
+        load = dict.fromkeys(window, 0)
+        for other in self.jobs:
+            if other is job or other["id"] in (skip or ()) or other.get("kind") != RECURRING or self.is_routine(other) != self.is_routine(job):
+                continue
+            nxt = max(self.next_due(other), today)
+            if nxt in load:
+                load[nxt] += 1
+        for day, n in (planned or {}).items():
+            if day in load:
+                load[day] += n
+        return min(window, key=lambda d: (load[d], d))
+
+    def fresh_start(self) -> list[dict[str, Any]]:
+        """BR-JOB-02: spread every recurring job that has never been done (and has no
+        stage ticked) across its first interval from today, as if just added; the
+        shortest intervals are placed first. Returns the jobs moved."""
+        jobs = [j for j in self.jobs if j.get("kind") == RECURRING and not j.get("last_done")
+                and not j.get("last_started") and not j.get("stage_ticks")]
+        pending = {j["id"] for j in jobs}  # not counted where they are now
+        placed: dict[date, int] = {}
+        moved = []
+        for job in sorted(jobs, key=lambda j: (j["every_days"], norm(j["name"]))):
+            day = self._quiet_day(job, placed, pending)
+            placed[day] = placed.get(day, 0) + 1
+            job["due_override"] = day.isoformat()
+            moved.append(job)
+        return moved
+
+    def fresh_start_count(self) -> int:
+        """How many never-done recurring jobs (not daily ones) are due today or late:
+        the card offers a fresh start when there are 3 or more."""
+        return sum(1 for j in self.jobs if j.get("kind") == RECURRING and j["every_days"] > 1 and not j.get("last_done")
+                   and not j.get("last_started") and not j.get("stage_ticks")
+                   and self.next_due(j) <= self._today())
 
     def update_job(self, ref: str, **changes: Any) -> dict[str, Any]:
         """Change a job. Everything is checked first, so a refused change changes nothing."""
@@ -870,6 +925,14 @@ class HouseholdModel:
             return SOON
         return DONE
 
+    def is_overdue(self, job: dict[str, Any]) -> bool:
+        """BR-DUE-07: late by at least a quarter of its interval (and at least 2 days)."""
+        nxt = self.next_due(job)
+        if nxt is None or job.get("stage_ticks"):
+            return False
+        late = (self._today() - nxt).days
+        return late >= max(OVERDUE_MIN_DAYS, math.ceil(job["every_days"] * OVERDUE_SHARE))
+
     def describe_job(self, job: dict[str, Any]) -> dict[str, Any]:
         nxt = self.next_due(job)
         session = self.session_of_job(job["id"])
@@ -877,6 +940,9 @@ class HouseholdModel:
             **job,
             "next_due": nxt.isoformat() if nxt else None,
             "days_until_due": (nxt - self._today()).days if nxt else None,
+            # BR-DUE-07: late by a big share of its interval
+            "overdue": self.is_overdue(job),
+            "routine": self.is_routine(job),
             "status": self.status(job),
             "raised_days": self._days_since(job.get("raised")),
             "session_id": session["id"] if session else None,
@@ -1263,4 +1329,5 @@ class HouseholdModel:
             "jobs": jobs,
             "sessions": [self.describe_session(s) for s in self.open_sessions()],
             "session_log": list(reversed(self.data["session_log"])),  # newest first
+            "fresh_start_count": self.fresh_start_count(),  # BR-JOB-02
         }

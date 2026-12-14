@@ -41,7 +41,9 @@ const [base, token, out, cardJs] = process.argv.slice(2);
       if (re.test(await text())) return;
       await page.waitForTimeout(100);
     }
-    throw new Error(`Expected ${re} (${label}). Card says: ${(await text()).slice(0, 600)}`);
+    const all = await text();
+    const dlg = await card.evaluate((el) => el.shadowRoot.getElementById("dlg")?.textContent || "");
+    throw new Error(`Expected ${re} (${label}). Sheet says: ${dlg.replace(/\s+/g, " ").slice(0, 800)} Card says: …${all.replace(/\s+/g, " ").slice(-800)}`);
   };
   const row = (name) => card.locator(".row", { hasText: name });
   // A tap on a job shows its details, read-only; Edit opens the editor (BR-UI-06).
@@ -66,10 +68,21 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await expect(/By room/, "loaded");
   await expect(/No room/, "no-room group");
   const heads = await card.evaluate((el) => [...el.shadowRoot.querySelectorAll("#body .ghead")].map((h) => h.querySelector(".chev-s").nextSibling.textContent.trim()));
-  if (heads.slice(0, 4).join("|") !== "Bathroom|Kitchen|Main bedroom|No room") throw new Error("room groups out of order: " + heads.join("|"));
+  if (heads[0] !== "Routines") throw new Error("routines first: " + heads.join("|"));
+  if (heads.slice(1, 5).join("|") !== "Bathroom|Kitchen|Main bedroom|No room") throw new Error("room groups out of order: " + heads.join("|"));
   const injected = await card.evaluate((el) => !!el.shadowRoot.querySelector("#body b"));
   if (injected) throw new Error("HTML injection: a job name rendered as markup");
   await shot("1-jobs-by-room");
+
+  // Three lanes (BR-UI-10): the daily routine is a chip in the strip, not a row.
+  const strip = await card.evaluate((el) => [...el.shadowRoot.querySelectorAll("#body .strip .rt .name")].map((n) => n.textContent.trim()));
+  if (strip.join("|") !== "Feed the cat") throw new Error("routine strip: " + strip.join("|"));
+  if (await row("Feed the cat").count()) throw new Error("a routine also shows as a row");
+  const catSub = (await card.locator('.rt:has-text("Feed the cat") .sub').textContent()).trim();
+  if (catSub !== "Due now") throw new Error(`a day late isn't overdue for a daily job (BR-DUE-07): ${catSub}`);
+  await shot("1d-lanes");
+  await card.locator('.rt:has-text("Feed the cat") [data-action=done]').click();
+  await expect(/✓ Feed the cat · next/, "ticked from the strip");
 
   // Sections fold away and stay folded (BR-UI-09).
   await click('#body .ghead[data-key^="room:"]'); // the first room
@@ -84,7 +97,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   // The 0.4.0 view is one tap away.
   await click("[data-action=view][data-view=due]");
   await expect(/Due now/, "due view");
-  await expect(/1 day overdue/, "sheets overdue");
+  await expect(/3 days overdue/, "sheets overdue: late by over a quarter of its interval (BR-DUE-07)");
   await expect(/Coming up/, "coming up");
   await shot("1b-jobs-by-due-date");
 
@@ -141,7 +154,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   // ------------------------------------------------ 0.9.0: stages and materials (BR-STAGE, BR-MAT)
   await click("[data-action=new-job]");
   await card.locator("#f-name").fill("Do the washing");
-  await card.locator("#f-every").selectOption("1");
+  await card.locator("#f-every").selectOption("14"); // staged and not a routine: a project (BR-UI-10)
   await card.locator("#f-room").selectOption({ label: "Bathroom" });
   await card.locator("#f-mat").fill("Detergent, Pegs");
   await card.locator("#f-stages").fill("Fill\nPut on\nEmpty");
@@ -173,8 +186,8 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await card.locator("#f-stages").fill("Fill\nPut on\nEmpty +8h");
   await save("stage wait");
   await expect(/Empty ready/, "waiting stage");
-  await row("Do the washing").locator(".main").click();
-  await expect(/In progress[\s\S]*Daily[\s\S]*Room[\s\S]*Bathroom[\s\S]*Stages\s*2 of 3 done/, "details sheet");
+  await row("Do the washing").locator(".main .name").click();
+  await expect(/In progress[\s\S]*Fortnightly[\s\S]*Room[\s\S]*Bathroom[\s\S]*Stages\s*2 of 3 done/, "details sheet");
   await expect(/Detergent, Pegs/, "materials in details");
   await shot("4c-job-details");
   await click("#dlg [data-action=edit-job]");

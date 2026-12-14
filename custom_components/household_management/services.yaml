@@ -254,6 +254,8 @@ cancel_timer:
       example: "Clean the oven"
       selector:
         text:
+fresh_start:
+  fields: {}
 skip_job:
   fields:
     job:

@@ -316,6 +316,11 @@
         }
       }
     },
+    "fresh_start": {
+      "name": "Fresh start",
+      "description": "Spread every recurring job that has never been done across its first interval from today, on the quietest days, so new jobs don't all start out due at once.",
+      "fields": {}
+    },
     "skip_job": {
       "name": "Skip job",
       "description": "Move a recurring job's due date one interval on, without recording it as done.",
