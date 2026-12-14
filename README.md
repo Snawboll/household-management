@@ -44,13 +44,18 @@ Events (all start `household_management_`): `job_done`, `stage_done`, `job_comin
 `job_snoozed` and `session_ended`. Every event about a job carries its `job_id`, `name`, `room` and `labels`.
 
 Actions: `add_job`, `update_job` (both take `labels`, `materials`, `stages` and `lead_days`), `remove_job`,
-`complete_job`, `complete_stage` (optionally up to a given `stage`), `untick_stage`, `set_stages`, `raise_job`,
+`complete_job`, `complete_stage` (optionally up to a given `stage`), `untick_stage`, `hold_stage` / `release_stage`
+(hold a stage while an appliance runs, with a reason and when it should be ready), `set_stages`, `raise_job`,
 `start_timer`, `stop_timer` (`complete` to mark it done too), `cancel_timer`,
 `skip_job`, `snooze_job`, `start_session`
 (`sticky` and `room` for a room's session), `rename_session`, `add_to_session`, `remove_from_session`,
 `set_session_job`, `end_session`. `complete_job`, `complete_stage`, `set_stages`, `raise_job`, `skip_job` and
 `snooze_job` take `label` in place of `job`, and then act on every job with that label.
 See *Developer tools → Actions* for their fields.
+
+For example, a dishwasher job with stages Fill, Put on, Empty can follow the machine: when it starts,
+`complete_stage` with `stage: Put on` and `hold_stage` with `reason: Dishwasher running` and `until` its finish
+time; when it finishes, `release_stage`, and the job shows Empty as ready.
 
 ## The card
 

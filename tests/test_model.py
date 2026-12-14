@@ -794,3 +794,33 @@ def test_measured_time(model, clock):  # AT-16, AT-17, BR-TIME-07
         model.stop_timer("Oven", complete=True)
     assert model.describe_job(job)["measured_minutes"] == 22  # AT-16: median of 20, 22, 30, 25, 21
     assert job["estimate_minutes"] == 40  # never changed by itself
+
+
+def test_held_stage_waits_until_released(model, clock):  # BR-STAGE-12
+    job = model.add_job("Dishwasher", 1, stages=["Fill", "Put on", "Empty"])
+    model.add_job("Bins", 1)
+    with pytest.raises(m.HouseholdError, match="no stages"):
+        model.hold_stage("Bins")
+    model.complete_stage("Dishwasher", stage="Put on")
+    until = clock.now() + timedelta(hours=2)
+    model.hold_stage("Dishwasher", "Dishwasher running", until)
+    d = model.describe_job(job)
+    assert d["stage_held"] and d["stage_hold_reason"] == "Dishwasher running" and d["stage_hold_until"] == until.isoformat()
+    assert model.job_rank(job)[0] == 2  # waiting, not on top
+    at = job["stage_hold"]["at"]
+    model.hold_stage("Dishwasher", until=until + timedelta(minutes=10))  # a new finish time keeps the reason
+    assert job["stage_hold"]["at"] == at and job["stage_hold"]["reason"] == "Dishwasher running"
+    model.release_stage("Dishwasher")
+    assert not model.describe_job(job)["stage_held"] and model.job_rank(job)[0] == 0
+    model.hold_stage("Dishwasher")
+    model.complete_stage("Dishwasher")  # ticking clears it
+    assert job["stage_hold"] is None and model.status(job) != m.IN_PROGRESS
+
+
+def test_a_hold_nothing_releases_lapses(model, clock):  # BR-STAGE-12
+    job = model.add_job("Dishwasher", 1, stages=["Put on", "Empty"])
+    model.complete_stage("Dishwasher")
+    model.hold_stage("Dishwasher", "Running")
+    clock.advance(1)
+    d = model.describe_job(job)
+    assert not d["stage_held"] and d["stage_hold_reason"] is None

@@ -141,6 +141,17 @@ def _cancel_timer(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dic
     return _describe(m, m.run(lambda model: model.cancel_timer(d["job"])))
 
 
+def _hold_stage(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    until = d.get("until")
+    if until is not None:
+        until = dt_util.as_local(until if until.tzinfo else until.replace(tzinfo=dt_util.get_default_time_zone()))
+    return _describe(m, m.run(lambda model: model.hold_stage(d["job"], d.get("reason"), until)))
+
+
+def _release_stage(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    return _describe(m, m.run(lambda model: model.release_stage(d["job"])))
+
+
 def _raise_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
     return _on_targets(m, d, lambda model, ref: model.raise_job(ref))
 
@@ -240,6 +251,9 @@ SERVICES: dict[str, tuple[dict | vol.Schema, Handler]] = {
     "complete_job": (_targeted({vol.Optional("minutes"): MINUTES}), _complete_job),
     "complete_stage": (_targeted({vol.Optional("stage"): vol.Any(cv.positive_int, cv.string)}), _complete_stage),
     "untick_stage": ({**JOB, vol.Optional("stage"): vol.Any(cv.positive_int, cv.string)}, _untick_stage),
+    "hold_stage": ({**JOB, vol.Optional("reason"): vol.Any(None, cv.string),
+                    vol.Optional("until"): vol.Any(None, cv.datetime)}, _hold_stage),
+    "release_stage": (JOB, _release_stage),
     "set_stages": (_targeted({vol.Optional("stages"): ITEMS}), _set_stages),
     "raise_job": (_targeted({}), _raise_job),
     "start_timer": (JOB, _start_timer),

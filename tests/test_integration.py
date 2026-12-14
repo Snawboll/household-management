@@ -613,6 +613,24 @@ async def test_stage_checklist_actions(hass, sydney, entry):  # BR-STAGE-08..11
         await call(hass, "untick_stage", job="Chopping board", stage="Buff")
 
 
+async def test_hold_and_release_stage(hass, sydney, entry):  # BR-STAGE-12
+    """An automation holds a stage while an appliance runs, then releases it."""
+    await call(hass, "add_job", name="Dishes", every_days=1, stages=["Fill", "Put on", "Empty"])
+    await call(hass, "complete_stage", job="Dishes", stage="Put on")
+    await call(hass, "hold_stage", job="Dishes", reason="Dishwasher running", until="2026-12-14 21:30:00")
+    await hass.async_block_till_done()
+    attrs = hass.states.get("sensor.dishes").attributes
+    assert attrs["stage_held"] and attrs["stage_hold_reason"] == "Dishwasher running"
+    assert attrs["stage_hold_until"].startswith("2026-12-14T21:30:00+11:00")
+    await call(hass, "release_stage", job="Dishes")
+    await hass.async_block_till_done()
+    attrs = hass.states.get("sensor.dishes").attributes
+    assert not attrs["stage_held"] and attrs["stage_name"] == "Empty"
+    await call(hass, "add_job", name="Bins", every_days=7)
+    with pytest.raises(ServiceValidationError, match="no stages"):
+        await call(hass, "hold_stage", job="Bins")
+
+
 async def test_timer_actions(hass, sydney, entry, people):  # BR-TIME, AT-14
     """Start, stop and cancel through actions; the timer is stored, so it survives a reload."""
     await call(hass, "add_job", name="Oven", every_days=90)

@@ -218,6 +218,34 @@
         }
       }
     },
+    "hold_stage": {
+      "name": "Hold stage",
+      "description": "Hold a job's current stage until it's released, for example while the dishwasher is running. The job shows the reason and when it should be ready. A hold nothing releases lapses after a day.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "The job's name or id."
+        },
+        "reason": {
+          "name": "Reason",
+          "description": "Shown on the job, such as \"Dishwasher running\"."
+        },
+        "until": {
+          "name": "Until",
+          "description": "When it should be ready, if known (such as the dishwasher's finish time)."
+        }
+      }
+    },
+    "release_stage": {
+      "name": "Release stage",
+      "description": "The held stage is ready now.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "The job's name or id."
+        }
+      }
+    },
     "set_stages": {
       "name": "Set stages",
       "description": "Replace a job's stages. It goes back to the first stage. An empty list removes them.",

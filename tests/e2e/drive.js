@@ -219,6 +219,9 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await click("#dlg [data-action=timer-start]");
   await click("#dlg [data-action=timer-cancel]");
   await expect(/Timer cancelled/, "timer cancelled");
+  // Mark done is the green button, bottom right of the details.
+  const last = await card.locator("#dlg .row2 .btn").last().getAttribute("data-action");
+  if (last !== "done") throw new Error(`Mark done isn't bottom right: ${last}`);
   await click("#dlg [data-action=done]");
   await expect(/✓ Vacuum the couch · next/, "done from the details");
   await expect(/Up to date/, "details show it done");

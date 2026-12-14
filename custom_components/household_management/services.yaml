@@ -186,6 +186,28 @@ untick_stage:
       example: "Put on"
       selector:
         text:
+hold_stage:
+  fields:
+    job:
+      required: true
+      example: "Dishwasher"
+      selector:
+        text:
+    reason:
+      example: "Dishwasher running"
+      selector:
+        text:
+    until:
+      example: "2026-12-14 21:30:00"
+      selector:
+        datetime:
+release_stage:
+  fields:
+    job:
+      required: true
+      example: "Dishwasher"
+      selector:
+        text:
 set_stages:
   fields:
     job:

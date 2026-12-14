@@ -24,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.12.1";
+const VERSION = "0.13.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -38,8 +38,13 @@ const todo = (j) => j.status === "due" || j.status === "needed" || j.status === 
 const statusMatch = { todo, progress: (j) => j.status === "in_progress", soon: (j) => j.status === "soon",
   done: (j) => j.status === "done", idle: (j) => j.status === "idle" };
 // BR-STAGE-08/09: "Put on (2 of 3)", "Empty next (3 of 3)" once started, or "Oil ready tomorrow".
-const waiting = (j) => !!j.stage_ready_at && new Date(j.stage_ready_at) > new Date();
+// BR-STAGE-12: a held stage ("Dishwasher running · ready about 9:30pm") waits too.
+const waiting = (j) => !!j.stage_held || (!!j.stage_ready_at && new Date(j.stage_ready_at) > new Date());
+const readyText = (j) => j.stage_held
+  ? [j.stage_hold_reason || "On hold", j.stage_hold_until && new Date(j.stage_hold_until) > new Date() ? `ready about ${whenText(j.stage_hold_until)}` : ""].filter(Boolean).join(" · ")
+  : `ready ${whenText(j.stage_ready_at)}`;
 const stageText = (j) => !j.stage_count ? ""
+  : j.stage_held ? `${readyText(j)} · then ${j.stage_name}`
   : waiting(j) ? `${j.stage_name} ready ${whenText(j.stage_ready_at)}`
   : `${j.stage_name}${j.status === "in_progress" ? " next" : ""} (${j.stage_number} of ${j.stage_count})`;
 // A time today, yesterday, tomorrow or this week: "8:40pm", "yesterday 8:40pm", "Tue 7am".
@@ -102,6 +107,8 @@ const STYLE = `
   .title { font-size: 1.25em; font-weight: 600; flex: 1; min-width: 0; }
   .btn { min-height: 44px; padding: 0 16px; border-radius: 10px; background: var(--secondary-background-color); font-weight: 500; white-space: nowrap; }
   .btn.primary { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .btn.ok { background: var(--success-color, #43a047); color: #fff; font-weight: 600; }
+  .dlg .row2 .btn.ok { flex: 2; }
   .btn.danger { color: var(--error-color, #db4437); }
   .btn.small { min-height: 36px; padding: 0 12px; font-size: .9em; }
   .body { padding: 0 8px 12px; }
@@ -976,7 +983,7 @@ class HouseholdManagementCard extends HTMLElement {
 
   _statusChip(job) {
     // BR-UI-07: the header's status chip: [class, text].
-    if (job.status === "in_progress") return ["", "In progress"];
+    if (job.status === "in_progress") return ["", job.stage_held ? job.stage_hold_reason || "On hold" : "In progress"];
     if (job.kind === "adhoc") return job.status === "needed" ? ["", "Needed"] : ["idle", "Not needed"];
     if (job.kind === "once") return job.status === "done" ? ["done", "Done"] : ["", "To do"];
     const d = job.days_until_due;
@@ -1009,16 +1016,25 @@ class HouseholdManagementCard extends HTMLElement {
       : `<div class="timer"><span class="t">⏱ ${esc(elapsed(t))}${job.timer_by && this._person(job.timer_by) ? ` · ${esc(this._person(job.timer_by).name)}` : ""}</span>
           <button class="btn small" data-action="timer-stop" data-id="${id}" title="Record the time without marking it done">Stop</button>
           <button class="btn small" data-action="timer-cancel" data-id="${id}" title="Throw the time away">Cancel</button></div>`;
-    const done = gone ? "" : job.stage_count
-      ? `<button class="btn primary big" data-action="done" data-id="${id}">✓ ${esc(job.stage_name)}${job.stage_number === job.stage_count ? " · finishes the job" : ""}</button>
-         <div class="line"><button class="btn" data-action="finish" data-id="${id}">Finish whole job</button></div>`
-      : `<button class="btn primary big" data-action="done" data-id="${id}">✓ Mark done${t && !job.timer_stale ? ` · ${esc(elapsed(t))}` : ""}</button>`;
+    // BR-UI-08: Mark done (or the current stage) is the green button bottom right of
+    // the sheet (_detailDone); Finish whole job stays up here.
+    const done = gone || !job.stage_count ? ""
+      : `<div class="line"><button class="btn" data-action="finish" data-id="${id}">Finish whole job</button></div>`;
     const more = [
       idle ? `<button class="btn" data-action="raise" data-id="${id}">Raise: it needs doing</button>` : "",
       job.kind === "recurring" ? `<button class="btn" data-action="skip" data-id="${id}" title="Move it one interval on without doing it">Skip this time</button>
         <button class="btn" data-action="snooze" data-id="${id}" title="Push this due date out 3 days">Snooze 3 days</button>` : "",
     ].join("");
-    return `<div class="acts">${done}${gone ? "" : timer}${more.trim() ? `<div class="line">${more}</div>` : ""}</div>`;
+    return `<div class="acts">${gone ? "" : timer}${done}${more.trim() ? `<div class="line">${more}</div>` : ""}</div>`;
+  }
+
+  _detailDone(job) {
+    if (job.kind === "once" && job.status === "done") return "";
+    const t = job.timer_started;
+    const text = job.stage_count ? `✓ ${job.stage_name}${job.stage_number === job.stage_count ? " · done" : ""}`
+      : `✓ Mark done${t && !job.timer_stale ? ` · ${elapsed(t)}` : ""}`;
+    const title = job.stage_count && job.stage_number === job.stage_count ? "Tick the last stage: the job's done" : "Mark it done";
+    return `<button class="btn ok" data-action="done" data-id="${esc(job.id)}" title="${esc(title)}">${esc(text)}</button>`;
   }
 
   _detailSheet(id) {
@@ -1058,7 +1074,7 @@ class HouseholdManagementCard extends HTMLElement {
         ${job.stages.map((n, i) => {
           const t = ticks.get(i);
           const cur = !t && i === job.stage_number - 1;
-          const right = t ? whenText(t.at) : cur && waiting(job) ? `ready ${whenText(job.stage_ready_at)}` : job.stage_waits?.[i] ? waitText(job.stage_waits[i]) : cur ? "next" : "";
+          const right = t ? whenText(t.at) : cur && waiting(job) ? readyText(job) : job.stage_waits?.[i] ? waitText(job.stage_waits[i]) : cur ? "next" : "";
           return `<div class="st ${t ? "ticked" : ""} ${cur ? "cur" : ""}"><span class="mk">${t ? "✓" : i + 1}</span><span class="nm">${esc(n)}</span><span class="when">${esc(right)}</span></div>`;
         }).join("")}</div></div>`;
     }
@@ -1074,7 +1090,7 @@ class HouseholdManagementCard extends HTMLElement {
       ${this._detailActions(job)}
       ${stages}${labels}${mats}${notes}
       <div class="row2"><button class="btn" data-action="close">Close</button>
-        <button class="btn" data-action="edit-job" data-id="${esc(job.id)}">Edit</button></div>`;
+        <button class="btn" data-action="edit-job" data-id="${esc(job.id)}">Edit</button>${this._detailDone(job)}</div>`;
     this.shadowRoot.getElementById("sheet").hidden = false;
   }
 
@@ -1097,7 +1113,7 @@ class HouseholdManagementCard extends HTMLElement {
       const current = !t && i === job.stage_number - 1 && job.status === "in_progress";
       const who = t?.by && this._person(t.by) ? `${this._person(t.by).name} · ` : "";
       const right = t ? `${who}${whenText(t.at)}`
-        : current && waiting(job) ? `ready ${whenText(job.stage_ready_at)}`
+        : current && waiting(job) ? readyText(job)
         : current ? "next" : job.stage_waits?.[i] ? `${waitText(job.stage_waits[i])} after ${job.stages[i - 1]}` : "";
       return `<div class="li click stg" data-action="stage-toggle" data-id="${esc(id)}" data-stage="${i + 1}" data-on="${t ? 1 : 0}"
           role="checkbox" aria-checked="${!!t}" tabindex="0">

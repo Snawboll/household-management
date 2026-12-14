@@ -46,6 +46,7 @@ MAX_ITEM = 60  # characters in a material or a stage
 MAX_LEAD_DAYS = 60  # coming-due lead time (BR-DUE-01)
 MAX_WAIT_HOURS = 30 * 24  # a stage's wait after the one before (BR-STAGE-08)
 TIMER_STALE_HOURS = 12  # a timer running longer records nothing (BR-TIME-06)
+HOLD_MAX_HOURS = 24  # a hold nothing releases lapses after this (BR-STAGE-12)
 MEASURED_MIN_RUNS, MEASURED_OF_LAST = 3, 5  # measured time: median of the last 5 timed runs, from 3 (BR-TIME-07)
 MAX_SNOOZE_DAYS, DEFAULT_SNOOZE_DAYS = 30, 3  # BR-SKIP-03
 
@@ -145,6 +146,9 @@ JOB_DEFAULTS: dict[str, Any] = {
     "stage_waits": [],  # hours before each stage is ready after the one before; [] for none
     "last_started": None,  # when the last finished round began: due dates count from it
     "last_round": None,  # the finished round's ticks and what it changed, to untick it
+    # 0.13.0: {at, reason, until} while the current stage is held, e.g. by an appliance
+    # that's still running (BR-STAGE-12). Older versions ignore it.
+    "stage_hold": None,
 }
 
 
@@ -554,6 +558,7 @@ class HouseholdModel:
         # A finished job starts again from its first stage; a skip or snooze is used up
         # (BR-STAGE-03, BR-SKIP-04).
         job["stage"], job["stage_ticks"], job["due_override"] = 0, [], None
+        job["stage_hold"] = None
         if minutes is not None:
             job["durations"].append({"at": now, "minutes": minutes, "by": by or None, "timed": timed})
             del job["durations"][:-MAX_DURATIONS]
@@ -655,6 +660,7 @@ class HouseholdModel:
         if target < index:
             raise HouseholdError(f"'{job['stages'][target]}' is already ticked for '{job['name']}'")
         job["last_round"] = None  # a new tick: the finished round can't be unticked now
+        job["stage_hold"] = None
         for i in range(index, target + 1):
             job["stage_ticks"].append({"stage": i, "at": self._ts(), "by": by or None})
             self._fire(EVENT_STAGE_DONE, {"job_id": job["id"], "name": job["name"], "stage": job["stages"][i],
@@ -685,6 +691,7 @@ class HouseholdModel:
             self._undo_finish(job, finished)
         job["stage_ticks"] = [t for t in ticks if t["stage"] < target]
         job["stage"] = target
+        job["stage_hold"] = None
         return job
 
     def _undo_finish(self, job: dict[str, Any], finished: dict[str, Any]) -> None:
@@ -724,11 +731,39 @@ class HouseholdModel:
         before = parse_ts(ticks[-1]["at"])
         return before + timedelta(hours=waits[index]) if before else None
 
+    def hold_stage(self, ref: str, reason: str | None = None, until: datetime | None = None) -> dict[str, Any]:
+        """BR-STAGE-12: hold the current stage until something releases it, such as a
+        dishwasher that's still running. Until is when it's expected to be ready, if
+        known; holding again changes the reason or the time. A hold nothing releases
+        lapses after HOLD_MAX_HOURS."""
+        job = self.require_job(ref)
+        if not job["stages"]:
+            raise HouseholdError(f"'{job['name']}' has no stages")
+        hold = job.get("stage_hold") or {}
+        reason = clean(reason)[:60] if reason else None
+        job["stage_hold"] = {
+            "at": hold.get("at") if self.stage_held(job) else self._ts(),
+            "reason": reason or (hold.get("reason") if self.stage_held(job) else None),
+            "until": until.isoformat() if until else None,
+        }
+        return job
+
+    def release_stage(self, ref: str) -> dict[str, Any]:
+        """BR-STAGE-12: the current stage is ready now. Nothing happens if it wasn't held."""
+        job = self.require_job(ref)
+        job["stage_hold"] = None
+        return job
+
+    def stage_held(self, job: dict[str, Any]) -> bool:
+        hold = job.get("stage_hold")
+        at = parse_ts(hold.get("at")) if hold else None
+        return bool(at) and self._now() - at < timedelta(hours=HOLD_MAX_HOURS)
+
     def set_stages(self, ref: str, stages: list[str] | None) -> dict[str, Any]:
         """BR-STAGE-07: replace a job's stages (none removes them); it goes back to the first."""
         job = self.require_job(ref)
         names, waits = self._stages(stages)
-        job.update(stages=names, stage_waits=waits, stage=0, stage_ticks=[], last_round=None)
+        job.update(stages=names, stage_waits=waits, stage=0, stage_ticks=[], last_round=None, stage_hold=None)
         return job
 
     def _require_recurring(self, ref: str, what: str) -> dict[str, Any]:
@@ -852,6 +887,10 @@ class HouseholdModel:
             "stage_count": len(job["stages"]) or None,
             "stage_ready_at": ready.isoformat() if (ready := self.stage_ready_at(job)) else None,
             "round_started": job["stage_ticks"][0]["at"] if job["stage_ticks"] else None,
+            # BR-STAGE-12
+            "stage_held": (held := self.stage_held(job)),
+            "stage_hold_reason": job["stage_hold"].get("reason") if held else None,
+            "stage_hold_until": job["stage_hold"].get("until") if held else None,
             # BR-STAGE-11: the finished round's ticks, while it can still be unticked
             "finished_ticks": self._finished_ticks(job),
             # BR-TIME-02..07
@@ -875,6 +914,9 @@ class HouseholdModel:
         name = norm(job["name"])
         if status == IN_PROGRESS:  # BR-STAGE-09: on top, unless it's waiting
             ready = self.stage_ready_at(job)
+            if self.stage_held(job):  # BR-STAGE-12
+                until = parse_ts(job["stage_hold"].get("until"))
+                return (2, until.date().isoformat() if until else self._today().isoformat(), name)
             return (0, "", name) if ready is None or ready <= self._now() else (2, ready.date().isoformat(), name)
         if status == NEEDED:
             return (1, job.get("raised") or "", name)
