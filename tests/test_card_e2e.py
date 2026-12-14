@@ -16,7 +16,7 @@ import subprocess
 
 import pytest
 
-from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import area_registry as ar, label_registry as lr
 from homeassistant.util import dt as dt_util
 
 from custom_components.household_management.const import DOMAIN
@@ -54,9 +54,12 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
         await hass.services.async_call(DOMAIN, "add_job", {
             "name": name, "every_days": every, **({"room": room} if room else {}),
             **({"owner": owner} if owner else {}), "last_done": (now - timedelta(days=ago)).isoformat(),
-            **({"labels": ["Weekly"]} if name == "Wipe out the fridge" else {}),
+            **({"labels": ["Weekly"], "materials": ["Spray", "Cloth"],
+                "note": "Top shelf first.\nThrow out anything past its date."} if name == "Wipe out the fridge" else {}),
         }, blocking=True)
     await hass.async_block_till_done()
+    labels = lr.async_get(hass)
+    labels.async_update(labels.async_get_label_by_name("Weekly").label_id, color="#7e57c2", icon="mdi:calendar-week")
 
     client = await aiohttp_client(hass.http.app)
     base = str(client.make_url("")).rstrip("/")

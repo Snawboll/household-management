@@ -278,8 +278,10 @@ class HouseholdManager:
         return label.label_id if label else None
 
     @callback
-    def label_names(self) -> dict[str, str]:
-        return {lab.label_id: lab.name for lab in lr.async_get(self.hass).async_list_labels()}
+    def label_info(self) -> dict[str, dict[str, Any]]:
+        """Each label's name, colour and icon as set in HA (the card's label chips)."""
+        return {lab.label_id: {"name": lab.name, "color": lab.color, "icon": lab.icon}
+                for lab in lr.async_get(self.hass).async_list_labels()}
 
     @callback
     def set_job_labels(self, job_id: str, labels: list[str] | str | None) -> None:

@@ -164,12 +164,19 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await save("stage wait");
   await expect(/Empty ready/, "waiting stage");
   await row("Do the washing").locator(".main").click();
-  await expect(/Schedule.*Daily.*Room.*Bathroom.*Stages/, "details sheet");
+  await expect(/In progress[\s\S]*Daily[\s\S]*Room[\s\S]*Bathroom[\s\S]*Stages\s*2 of 3 done/, "details sheet");
   await expect(/Detergent, Pegs/, "materials in details");
   await shot("4c-job-details");
   await click("#dlg [data-action=edit-job]");
   await click('#dlg [data-action=job-details]'); // Cancel goes back to the details
-  await expect(/Schedule/, "cancel back to details");
+  await expect(/Stages\s*2 of 3 done/, "cancel back to details");
+  await click("#dlg [data-action=close]");
+  // Labels as chips in their HA colour, materials as a list, notes last (BR-UI-07).
+  await row("Wipe out the fridge").locator(".main").click();
+  await expect(/Up to date[\s\S]*Next due[\s\S]*Usually done by[\s\S]*Labels[\s\S]*Weekly[\s\S]*Materials[\s\S]*Spray[\s\S]*Cloth[\s\S]*Notes[\s\S]*Top shelf first/, "fridge details");
+  const chip = await card.evaluate((el) => getComputedStyle(el.shadowRoot.querySelector("#dlg .lchip")).color);
+  if (chip !== "rgb(126, 87, 194)") throw new Error("label chip not in its colour: " + chip);
+  await shot("4d-job-details-labels-notes");
   await click("#dlg [data-action=close]");
 
   // Skip and snooze, and a heads-up lead time (BR-SKIP, BR-DUE).

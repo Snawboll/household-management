@@ -17,7 +17,7 @@ def snapshot(manager) -> dict[str, Any]:
     snap = manager.model.snapshot()
     areas = manager.areas()
     names = {a["area_id"]: a["name"] for a in areas}
-    label_names = manager.label_names()
+    label_info = manager.label_info()
     used: set[str] = set()
 
     def place(job: dict[str, Any]) -> None:
@@ -44,9 +44,10 @@ def snapshot(manager) -> dict[str, Any]:
         "name": manager.name,
         **snap,
         "areas": areas,
-        # Labels on any job, for the card's filter (BR-UI-05).
+        # Labels on any job, for the card's filter (BR-UI-05) and its label chips (BR-UI-07).
         "labels": sorted(
-            ({"label_id": i, "name": label_names.get(i, i)} for i in used), key=lambda x: x["name"].casefold()
+            ({"label_id": i, "name": i, "color": None, "icon": None, **label_info.get(i, {})} for i in used),
+            key=lambda x: x["name"].casefold(),
         ),
         "people": people(manager.hass),
     }

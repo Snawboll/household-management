@@ -22,7 +22,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.11.0";
+const VERSION = "0.11.1";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -156,12 +156,43 @@ const STYLE = `
   .dlg .li { padding: 6px 2px; border-bottom: 1px solid var(--divider-color); }
   .dlg .li.nd { color: var(--secondary-text-color); }
   .dlg .li.click { cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
-  .dlg dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 14px; margin: 12px 0 0; }
-  .dlg dt { color: var(--secondary-text-color); font-size: .88em; padding-top: 1px; }
-  .dlg dd { margin: 0; overflow-wrap: anywhere; }
-  .dlg dd.pre { white-space: pre-wrap; }
-  .dlg dd ol { margin: 0; padding-left: 1.2em; }
-  .dlg dd li.ticked { color: var(--secondary-text-color); }
+  /* Job details (BR-UI-07): theme colours only, so it matches the rest of the dashboard. */
+  .det-head { display: flex; align-items: flex-start; gap: 10px; }
+  .det-head h2 { flex: 1; min-width: 0; font-size: 1.45em; line-height: 1.2; margin: 0; overflow-wrap: anywhere; }
+  .schip { --c: var(--primary-color); flex: none; margin-top: 3px; padding: 4px 12px; border-radius: 999px; font-size: .8em; font-weight: 600; white-space: nowrap;
+    color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); }
+  .schip.late, .schip.due { --c: var(--error-color, #db4437); }
+  .schip.soon { --c: var(--warning-color, #f59e0b); }
+  .schip.done { --c: var(--success-color, #43a047); }
+  .schip.idle { --c: var(--secondary-text-color); }
+  .det-sched { color: var(--secondary-text-color); font-size: .9em; margin: 4px 0 12px; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+  .fact { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 12px; background: var(--secondary-background-color); min-width: 0; }
+  .fact .ic { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 1.05em;
+    color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 14%, transparent); --mdc-icon-size: 20px; }
+  .fact .k { font-size: .75em; color: var(--secondary-text-color); text-transform: uppercase; letter-spacing: .03em; }
+  .fact .v { font-weight: 500; overflow-wrap: anywhere; }
+  .fact .v small { font-weight: 400; color: var(--secondary-text-color); }
+  .sect { margin-top: 16px; }
+  .sect-h { display: flex; align-items: baseline; gap: 8px; font-weight: 600; font-size: .85em; color: var(--secondary-text-color); text-transform: uppercase; letter-spacing: .03em; margin-bottom: 6px; }
+  .sect-h .count { margin-left: auto; text-transform: none; font-weight: 500; letter-spacing: 0; }
+  .stage-list { cursor: pointer; border-radius: 12px; }
+  .stage-list:hover { background: var(--secondary-background-color); }
+  .st { display: flex; align-items: center; gap: 10px; padding: 6px 4px; }
+  .st .mk { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--divider-color); display: grid; place-items: center; font-size: .75em; flex: none; }
+  .st.ticked .mk { background: var(--success-color, #43a047); border-color: var(--success-color, #43a047); color: #fff; }
+  .st.ticked .nm { color: var(--secondary-text-color); text-decoration: line-through; }
+  .st.cur .mk { border-color: var(--primary-color); }
+  .st.cur .nm { font-weight: 600; }
+  .st .when { margin-left: auto; font-size: .8em; color: var(--secondary-text-color); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .lchip { --c: var(--primary-color); display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px; border-radius: 999px; font-size: .85em; font-weight: 500;
+    color: var(--c); background: color-mix(in srgb, var(--c) 15%, transparent); border: 1px solid color-mix(in srgb, var(--c) 35%, transparent); --mdc-icon-size: 16px; }
+  .mats { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 12px; }
+  .mats li { display: flex; gap: 8px; align-items: center; }
+  .mats li::before { content: "✓"; color: var(--success-color, #43a047); font-weight: 700; }
+  .notes { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px 14px; border-radius: 12px; font-size: .92em; line-height: 1.45;
+    background: color-mix(in srgb, var(--secondary-background-color) 70%, transparent); color: var(--primary-text-color); border-left: 3px solid var(--divider-color); }
   .dlg .li.stg { align-items: center; min-height: 52px; }
   .dlg .li .when { margin-left: auto; font-size: .8em; color: var(--secondary-text-color); white-space: nowrap; }
   textarea { min-height: 72px; resize: vertical; line-height: 1.35; }
@@ -265,8 +296,8 @@ class HouseholdManagementCard extends HTMLElement {
         e.preventDefault();
         this._action(e.target.dataset.enter, e.target);
       }
-      // A stage in the checklist is a div with role="checkbox": Enter or Space ticks it.
-      else if ((e.key === "Enter" || e.key === " ") && e.target.getAttribute("role") === "checkbox" && e.target.dataset.action) {
+      // A stage in the checklist (role="checkbox") or the stage list in the details (role="button"): Enter or Space.
+      else if ((e.key === "Enter" || e.key === " ") && ["checkbox", "button"].includes(e.target.getAttribute("role")) && e.target.dataset.action) {
         e.preventDefault();
         this._action(e.target.dataset.action, e.target);
       }
@@ -829,8 +860,31 @@ class HouseholdManagementCard extends HTMLElement {
     return dueText(job.days_until_due);
   }
 
+  _statusChip(job) {
+    // BR-UI-07: the header's status chip: [class, text].
+    if (job.status === "in_progress") return ["", "In progress"];
+    if (job.kind === "adhoc") return job.status === "needed" ? ["", "Needed"] : ["idle", "Not needed"];
+    if (job.kind === "once") return job.status === "done" ? ["done", "Done"] : ["", "To do"];
+    const d = job.days_until_due;
+    if (d < 0) return ["late", d === -1 ? "1 day overdue" : `${-d} days overdue`];
+    if (d === 0) return ["due", "Due today"];
+    if (job.status === "soon") return ["soon", d === 1 ? "Due tomorrow" : `Due in ${d} days`];
+    return ["done", "Up to date"]; // done for now: the next due date is in the facts
+  }
+
+  _icon(mdi, emoji) {
+    // HA's own icons when the card runs in HA; an emoji anywhere else.
+    return customElements.get("ha-icon") ? `<ha-icon icon="${esc(mdi)}"></ha-icon>` : emoji;
+  }
+
+  _labelChip(id) {
+    const l = this._data.labels?.find((x) => x.label_id === id) || { name: id };
+    const c = l.color ? (/^(#|rgb|hsl)/.test(l.color) ? l.color : `var(--${l.color}-color, var(--primary-color))`) : "";
+    return `<span class="lchip"${c ? ` style="--c:${esc(c)}"` : ""}>${l.icon && customElements.get("ha-icon") ? `<ha-icon icon="${esc(l.icon)}"></ha-icon>` : ""}${esc(l.name)}</span>`;
+  }
+
   _detailSheet(id) {
-    // BR-UI-06: a job's details, read-only. Nothing here changes it apart from the
+    // BR-UI-06/07: a job's details, read-only. Nothing here changes it apart from the
     // stage list, which opens the checklist; Edit turns the sheet into the editor.
     const job = this._data.jobs.find((j) => j.id === id);
     if (!job) return this._closeSheet();
@@ -838,28 +892,47 @@ class HouseholdManagementCard extends HTMLElement {
     this._stagesFor = null;
     this._detailFor = id;
     const person = (pid) => this._person(pid)?.name || "";
-    const ticked = new Set((job.stage_ticks || []).map((t) => t.stage));
-    const schedule = job.kind === "recurring"
-      ? `${everyText(job.every_days)}${job.lead_days != null ? ` · heads-up ${plural(job.lead_days, "day")} before` : ""}`
-      : KIND_LABEL[job.kind];
-    const rows = [
-      ["Schedule", esc(schedule)],
-      job.kind === "recurring" && job.next_due ? ["Next due", esc(`${fmtDay(job.next_due)}${job.due_override ? " (skipped or snoozed)" : ""}`)] : null,
-      ["Last done", esc(job.last_done ? `${fmtDay(job.last_done.slice(0, 10))}${job.last_done_by && person(job.last_done_by) ? ` by ${person(job.last_done_by)}` : ""}` : "Never")],
-      ["Room", esc(job.room || "No particular room")],
-      ["Done by", esc(job.owner ? person(job.owner) || job.owner : "Anyone")],
-      job.estimate_minutes ? ["Estimate", esc(estText(job.estimate_minutes))] : null,
-      job.stage_count ? ["Stages", `<ol data-action="stages" data-id="${esc(job.id)}" style="cursor:pointer" title="Open the stage checklist">${job.stages.map((n, i) =>
-        `<li class="${ticked.has(i) ? "ticked" : ""}">${ticked.has(i) ? "✓ " : ""}${esc(n)}${job.stage_waits?.[i] ? ` <span class="when">(${esc(waitText(job.stage_waits[i]))})</span>` : ""}${i === job.stage_number - 1 ? " ←" : ""}</li>`).join("")}</ol>`] : null,
-      job.materials?.length ? ["Materials", esc(job.materials.join(", "))] : null,
-      job.labels?.length ? ["Labels", esc(job.labels.map((l) => this._data.labels?.find((x) => x.label_id === l)?.name || l).join(", "))] : null,
-      job.session ? ["Session", esc(job.session)] : null,
-      job.note ? ["Notes", esc(job.note), "pre"] : null,
-    ].filter(Boolean);
+    const [chipCls, chipText] = this._statusChip(job);
+    const sched = job.kind === "recurring"
+      ? [everyText(job.every_days), job.lead_days != null ? `heads-up ${plural(job.lead_days, "day")} before` : ""]
+      : [KIND_LABEL[job.kind], job.kind === "adhoc" && job.status === "needed" ? raisedText(job.raised_days) : job.kind === "once" && job.status !== "done" ? addedText(job.raised_days) : ""];
+    if (job.status === "in_progress") sched.push(`started ${whenText(job.round_started)}`);
+    const fact = (mdi, emoji, k, v) => `<div class="fact"><span class="ic">${this._icon(mdi, emoji)}</span>
+      <div style="min-width:0"><div class="k">${k}</div><div class="v">${v}</div></div></div>`;
+    const facts = [
+      job.kind === "recurring" && job.next_due
+        ? fact("mdi:calendar-clock", "📅", "Next due", `${esc(fmtDay(job.next_due))}${job.due_override ? " <small>(moved)</small>" : ""}`) : "",
+      fact("mdi:history", "🕘", "Last done", job.last_done
+        ? `${esc(fmtDay(job.last_done.slice(0, 10)))}${job.last_done_by && person(job.last_done_by) ? ` <small>by ${esc(person(job.last_done_by))}</small>` : ""}` : "Never"),
+      fact("mdi:door", "🚪", "Room", esc(job.room || "Any room")),
+      fact("mdi:account", "👤", "Usually done by", esc(job.owner ? person(job.owner) || job.owner : "Anyone")),
+      job.estimate_minutes ? fact("mdi:timer-outline", "⏱️", "Estimate", esc(estText(job.estimate_minutes))) : "",
+      job.session ? fact("mdi:playlist-check", "📋", "Session", esc(job.session)) : "",
+    ].join("");
+    let stages = "";
+    if (job.stage_count) {
+      const ticks = new Map((job.stage_ticks || []).map((t) => [t.stage, t]));
+      const pct = Math.round((ticks.size / job.stage_count) * 100);
+      stages = `<div class="sect"><div class="sect-h">Stages<span class="count">${ticks.size} of ${job.stage_count} done</span></div>
+        <div class="bar"><span style="width:${pct}%"></span></div>
+        <div class="stage-list" data-action="stages" data-id="${esc(job.id)}" role="button" tabindex="0" title="Open the stage checklist">
+        ${job.stages.map((n, i) => {
+          const t = ticks.get(i);
+          const cur = !t && i === job.stage_number - 1;
+          const right = t ? whenText(t.at) : cur && waiting(job) ? `ready ${whenText(job.stage_ready_at)}` : job.stage_waits?.[i] ? waitText(job.stage_waits[i]) : cur ? "next" : "";
+          return `<div class="st ${t ? "ticked" : ""} ${cur ? "cur" : ""}"><span class="mk">${t ? "✓" : i + 1}</span><span class="nm">${esc(n)}</span><span class="when">${esc(right)}</span></div>`;
+        }).join("")}</div></div>`;
+    }
+    const labels = job.labels?.length
+      ? `<div class="sect"><div class="sect-h">Labels</div><div class="chips">${job.labels.map((l) => this._labelChip(l)).join("")}</div></div>` : "";
+    const mats = job.materials?.length
+      ? `<div class="sect"><div class="sect-h">Materials</div><ul class="mats">${job.materials.map((m) => `<li>${esc(m)}</li>`).join("")}</ul></div>` : "";
+    const notes = job.note ? `<div class="sect"><div class="sect-h">Notes</div><div class="notes">${esc(job.note)}</div></div>` : "";
     this.shadowRoot.getElementById("dlg").innerHTML = `
-      <h2>${esc(job.name)}${this._initials(job.owner)}</h2>
-      <div class="sub">${esc(this._statusLine(job))}</div>
-      <dl>${rows.map(([k, v, cls]) => `<dt>${k}</dt><dd${cls ? ` class="${cls}"` : ""}>${v}</dd>`).join("")}</dl>
+      <div class="det-head"><h2>${esc(job.name)}${this._initials(job.owner)}</h2><span class="schip ${chipCls}">${esc(chipText)}</span></div>
+      <div class="det-sched">${esc(sched.filter(Boolean).join(" · "))}</div>
+      <div class="facts">${facts}</div>
+      ${stages}${labels}${mats}${notes}
       <div class="row2"><button class="btn" data-action="close">Close</button>
         <button class="btn primary" data-action="edit-job" data-id="${esc(job.id)}">Edit</button></div>`;
     this.shadowRoot.getElementById("sheet").hidden = false;
