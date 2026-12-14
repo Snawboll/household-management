@@ -16,7 +16,7 @@
 | BR-JOB-07 | A job's kind can be changed. Recurring to ad hoc or once-off clears every_days (see BR-ONCE-04 for once-off). Ad hoc to recurring needs every_days, and the job is then due every_days after it was last done, or now if never done. A refused change changes nothing. |
 | BR-JOB-08 | Jobs in a room keep running while that room has a sticky session: it never pauses or hides them. |
 
-Each job has `sensor.<job>` (due, soon, done, needed or idle; attributes include kind, every_days, next_due, days_until_due, estimate_minutes, raised, last done, owner, room, note; every_days, next_due and days_until_due are null for ad hoc jobs) and `button.<job>_done`. From 0.6.0 the sensor also has `session` (the open session it's in, or null); from 0.9.0 `labels`, `lead_days`, `due_override`, `materials`, `stages`, `stage_name`, `stage_number` and `stage_count`; from 0.10.0 the state `in_progress` and `stage_waits`, `stage_ready_at` and `round_started`. Entity ids and unique ids are as in 0.4.0. Raising is on the card only for now; per-job raise buttons and timer switches are a later option (spec 6.1).
+Each job has `sensor.<job>` (due, soon, done, needed or idle; attributes include kind, every_days, next_due, days_until_due, estimate_minutes, raised, last done, owner, room, note; every_days, next_due and days_until_due are null for ad hoc jobs) and `button.<job>_done`. From 0.6.0 the sensor also has `session` (the open session it's in, or null); from 0.9.0 `labels`, `lead_days`, `due_override`, `materials`, `stages`, `stage_name`, `stage_number` and `stage_count`; from 0.10.0 the state `in_progress` and `stage_waits`, `stage_ready_at` and `round_started`; from 0.12.0 `timer_started`, `timer_by` and `measured_minutes`. Entity ids and unique ids are as in 0.4.0. Raising is on the card only for now; per-job raise buttons and timer switches are a later option (spec 6.1).
 
 ## Ad hoc jobs (BR-ADHOC)
 | ID | Requirement |
@@ -65,7 +65,13 @@ Step 2 of the Jobs system specification (section 5.4).
 ## Time (BR-TIME)
 | ID | Requirement |
 |---|---|
-| BR-TIME-01 | Any job (not room tasks) can have an estimate: whole minutes, 1–1440, or none. It shows on the card (e.g. "~20 min", "~1 h 30 min"). BR-TIME-02 to 07 (the timer and measured time) come in 0.7.0. |
+| BR-TIME-01 | Any job (not room tasks) can have an estimate: whole minutes, 1–1440, or none. It shows on the card (e.g. "~20 min", "~1 h 30 min"). |
+| BR-TIME-02 | From 0.12.0 any job can be timed (`start_timer`, recording who). The timer is kept in storage as `{started, by}`, so it survives a restart. Starting it again while it runs does nothing. |
+| BR-TIME-03 | `stop_timer` records the minutes run (rounded up, at least 1) as a timed row in durations; with `complete` it also marks the job done (a staged job: the whole job). Marking a job done any other way while its timer runs (Done button, tick, session tick, last stage) stops it and records its time in the same step. |
+| BR-TIME-04 | `cancel_timer` throws the timer away and records nothing. |
+| BR-TIME-05 | Timers on different jobs run at the same time. |
+| BR-TIME-06 | A timer running more than 12 hours is stale: stopping it or marking the job done records nothing, unless `minutes` is given. |
+| BR-TIME-07 | Once a job has 3 timed runs, `measured_minutes` is the median of the last 5. It shows next to the estimate on the details, and the editor offers "Use measured time" to copy it into the estimate field. The estimate never changes by itself. |
 
 ## Stages (BR-STAGE)
 | ID | Requirement |
@@ -127,6 +133,7 @@ Linking to shopping and finance (BR-LINK) is done in HA automations on these eve
 | BR-UI-05 | A **Filter** button on the jobs list opens selects for person (with Nobody; hidden on an `owner:` card, which is already one person's), room (with No room), status (To do, Coming up, Done, Not needed), kind and label (labels in use). It applies to both views, a **Clear** button resets it, and it's remembered per browser and per `owner`. |
 | BR-UI-06 | From 0.11.0 the card is display-first on every view. A tap on the tick ticks the job (or its current stage), and a tap on the stage opens the stage checklist; nothing else changes a job. A tap on a job (in the list or in a session) opens its **details**, read-only: status, schedule and heads-up, next due, last done and by whom, room, who usually does it, estimate, stages (ticked ones marked, the current one arrowed; a tap opens the checklist), materials, labels, session and the full notes. **Edit** turns the sheet into the editor (with Skip, Snooze and Delete); **Cancel** there goes back to the details, and Save closes the sheet. New jobs come from **＋ Job** in the card header. |
 | BR-UI-07 | From 0.11.1 the details sheet is styled with the HA theme's colours: the job name large with a status chip (overdue or due today in the error colour, due soon in the warning colour, in progress or needed in the primary colour, up to date or done in the success colour, not needed grey); the schedule under it; the key facts (next due, last done, room, who usually does it, estimate, session) as icon tiles, with HA's own icons in HA; the stages under a progress bar (done of total), each ticked, current or waiting; labels as chips in their HA colour and icon; materials as a ticked list; and the notes last, in a softer box. |
+| BR-UI-08 | From 0.12.0 the details sheet holds the job's actions: **Mark done** (with the timer's time while one runs), or on a staged job a button for the current stage plus **Finish whole job**; the timer (Start, then the running time with Stop and Cancel; a stale one says it won't be recorded); **Raise** for an idle ad hoc job; and **Skip this time** and **Snooze 3 days** for a recurring one (moved here from the editor). Skip and Snooze leave the details open, showing the new date. A running timer also shows "⏱ 12 min" on the job's row, and running times count up every 30 seconds. |
 
 ## Data (NFR)
 | ID | Requirement |
@@ -137,4 +144,4 @@ Linking to shopping and finance (BR-LINK) is done in HA automations on these eve
 | NFR-04 | 0.9.0 removes room projects (storage minor version 3). Each room task becomes an idle ad hoc job in its room, keeping its note and last done (a name already used gets " (room task)"). A project becomes its room's sticky session: picked tasks go in, ticked ones as done, the rest raised. The old data is kept under `legacy_rooms`; `room_log` stays but isn't shown. The room project sensor, select and to-do entities are removed, and a repair issue names them and any automations or scripts using them. Tested against storage written by 0.4.0 and 0.6.0 themselves. |
 
 ## Later / maybe
-Reminders to owners, kids' jobs, history and streaks, voice (Assist) intents, per-job raise buttons and timer switches, the timer and measured time, a "do by" date for once-off jobs.
+Reminders to owners, kids' jobs, history and streaks, voice (Assist) intents, per-job raise buttons and timer switches, timer start and stop straight from the list and the session view, a "do by" date for once-off jobs.

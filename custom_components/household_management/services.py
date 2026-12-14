@@ -129,6 +129,18 @@ def _set_stages(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[
     return _on_targets(m, d, lambda model, ref: model.set_stages(ref, d.get("stages") or []))
 
 
+def _start_timer(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    return _describe(m, m.run(lambda model: model.start_timer(d["job"], by)))
+
+
+def _stop_timer(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    return _describe(m, m.run(lambda model: model.stop_timer(d["job"], d["complete"], d.get("minutes"), by)))
+
+
+def _cancel_timer(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    return _describe(m, m.run(lambda model: model.cancel_timer(d["job"])))
+
+
 def _raise_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
     return _on_targets(m, d, lambda model, ref: model.raise_job(ref))
 
@@ -230,6 +242,9 @@ SERVICES: dict[str, tuple[dict | vol.Schema, Handler]] = {
     "untick_stage": ({**JOB, vol.Optional("stage"): vol.Any(cv.positive_int, cv.string)}, _untick_stage),
     "set_stages": (_targeted({vol.Optional("stages"): ITEMS}), _set_stages),
     "raise_job": (_targeted({}), _raise_job),
+    "start_timer": (JOB, _start_timer),
+    "stop_timer": ({**JOB, vol.Optional("complete", default=False): cv.boolean, vol.Optional("minutes"): MINUTES}, _stop_timer),
+    "cancel_timer": (JOB, _cancel_timer),
     "skip_job": (_targeted({}), _skip_job),
     "snooze_job": (_targeted({vol.Optional("days"): SNOOZE}), _snooze_job),
     "start_session": (

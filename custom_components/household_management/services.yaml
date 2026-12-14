@@ -200,6 +200,38 @@ set_stages:
       selector:
         text:
           multiple: true
+start_timer:
+  fields:
+    job:
+      required: true
+      example: "Clean the oven"
+      selector:
+        text:
+stop_timer:
+  fields:
+    job:
+      required: true
+      example: "Clean the oven"
+      selector:
+        text:
+    complete:
+      default: false
+      selector:
+        boolean:
+    minutes:
+      example: 30
+      selector:
+        number:
+          min: 1
+          max: 1440
+          unit_of_measurement: min
+cancel_timer:
+  fields:
+    job:
+      required: true
+      example: "Clean the oven"
+      selector:
+        text:
 skip_job:
   fields:
     job:

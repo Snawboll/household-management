@@ -180,20 +180,42 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await click("#dlg [data-action=close]");
 
   // Skip and snooze, and a heads-up lead time (BR-SKIP, BR-DUE).
+  // Skip, Snooze, Done and the timer are on the details, not in the editor.
   await openEdit("Clear the gutters");
-  await expect(/Skip this time/, "skip offered for a recurring job");
+  if (await card.locator("#dlg [data-action=skip]").count()) throw new Error("skip still in the editor");
   await card.locator("#f-lead").fill("7");
   await save("delete then save");
   await expect(/Saved/, "lead time saved");
-  await openEdit("Clear the gutters");
-  await shot("5-edit-with-skip-and-snooze");
+  await row("Clear the gutters").locator(".main").click();
+  await expect(/Skip this time/, "skip offered for a recurring job");
+  await shot("5-details-with-actions");
   await click("#dlg [data-action=snooze]");
   await expect(/Snoozed Clear the gutters · next/, "snoozed");
-  await openEdit("Wipe out the fridge");
+  await expect(/heads-up 7 days before/, "details stay open, updated");
+  await click("#dlg [data-action=close]");
+  await row("Wipe out the fridge").locator(".main").click();
   await click("#dlg [data-action=skip]");
   await expect(/Skipped Wipe out the fridge · next/, "skipped");
-  await openEdit("Clean the windows");
+  await click("#dlg [data-action=close]");
+  // The timer (BR-TIME): start, a running chip on the row, stop records, then done.
+  await row("Vacuum the couch").locator(".main").click();
+  await click("#dlg [data-action=timer-start]");
+  await expect(/Timer started/, "timer started");
+  await expect(/⏱ <1 min/, "timer running");
+  await expect(/Mark done · <1 min/, "done records the timer");
+  await shot("5b-timer-running");
+  await click("#dlg [data-action=timer-stop]");
+  await expect(/Recorded 1 min/, "stop records at least a minute");
+  await click("#dlg [data-action=timer-start]");
+  await click("#dlg [data-action=timer-cancel]");
+  await expect(/Timer cancelled/, "timer cancelled");
+  await click("#dlg [data-action=done]");
+  await expect(/✓ Vacuum the couch · next/, "done from the details");
+  await expect(/Up to date/, "details show it done");
+  await click("#dlg [data-action=close]");
+  await row("Clean the windows").locator(".main").click();
   if (await card.locator("#dlg [data-action=skip]").count()) throw new Error("skip offered for an ad hoc job");
+  await click("#dlg [data-action=edit-job]");
   await click("#dlg [data-action=delete-job]"); // first tap only asks
   await save("once-off");
 

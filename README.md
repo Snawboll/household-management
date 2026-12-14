@@ -34,7 +34,7 @@ Rooms are your Home Assistant **areas**.
 | Entity | What it is |
 |---|---|
 | A device per job, in its room's area | Move the device to another area to move the job |
-| `sensor.<job>` | `due`, `soon` or `done` (recurring), `needed` or `idle` (ad hoc), `needed` or `done` (once-off), or `in_progress` once a staged job is started, with `kind`, `next_due`, `days_until_due`, `every_days` (these three null unless recurring), `estimate_minutes`, `raised`, `session`, `last_done`, `last_done_by`, `owner`, `room`, `note`, `labels`, `lead_days`, `due_override`, `materials`, `stages`, `stage_name`, `stage_number`, `stage_count`, `stage_waits`, `stage_ready_at`, `round_started` |
+| `sensor.<job>` | `due`, `soon` or `done` (recurring), `needed` or `idle` (ad hoc), `needed` or `done` (once-off), or `in_progress` once a staged job is started, with `kind`, `next_due`, `days_until_due`, `every_days` (these three null unless recurring), `estimate_minutes`, `raised`, `session`, `last_done`, `last_done_by`, `owner`, `room`, `note`, `labels`, `lead_days`, `due_override`, `materials`, `stages`, `stage_name`, `stage_number`, `stage_count`, `stage_waits`, `stage_ready_at`, `round_started`, `timer_started`, `timer_by`, `measured_minutes` |
 | `button.<job>_done` | Marks the job done now (or, with stages, ticks the current stage), recording who pressed it |
 | `sensor.household_sessions` | How many sessions are open |
 | `sensor.household_session_<name>` | One open session: `active`, with planned, done and remaining minutes, `sticky` and `room`. Goes when the session ends |
@@ -45,6 +45,7 @@ Events (all start `household_management_`): `job_done`, `stage_done`, `job_comin
 
 Actions: `add_job`, `update_job` (both take `labels`, `materials`, `stages` and `lead_days`), `remove_job`,
 `complete_job`, `complete_stage` (optionally up to a given `stage`), `untick_stage`, `set_stages`, `raise_job`,
+`start_timer`, `stop_timer` (`complete` to mark it done too), `cancel_timer`,
 `skip_job`, `snooze_job`, `start_session`
 (`sticky` and `room` for a room's session), `rename_session`, `add_to_session`, `remove_from_session`,
 `set_session_job`, `end_session`. `complete_job`, `complete_stage`, `set_stages`, `raise_job`, `skip_job` and
@@ -65,8 +66,9 @@ include_unowned: true  # optional, with owner: plus jobs nobody owns
 It shows the jobs grouped by room (or, with the toggle, **Due now**, **Coming up** and **Later**),
 with a **Filter** (person, room, status, kind, label; remembered per browser), and any open sessions,
 with one-tap ticks, the current stage, materials, a **Raise** button on idle ad hoc jobs, and a
-**＋ Job** form. It's display-first: tapping a job shows its details read-only, and **Edit** there opens
-the editor (with Skip and Snooze for recurring jobs), so a stray tap can't change anything. `show: session` has **＋ Session**: name it,
+**＋ Job** form. It's display-first: tapping a job shows its details, with **Mark done**, a **timer**, and **Skip this
+time** and **Snooze** for recurring jobs; **Edit** there opens the editor, so a stray tap can't change a
+job's settings. A timed job records how long it took, and after 3 timed runs shows its measured time. `show: session` has **＋ Session**: name it,
 say how long you've got, and pick jobs room by room, with a hint for which fit, or stick it to a room.
 `show: rooms` shows just the sticky room sessions.
 

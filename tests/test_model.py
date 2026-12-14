@@ -724,3 +724,73 @@ def test_due_counts_from_when_the_round_began(model, clock):  # BR-STAGE-10
     plain = model.add_job("Bins", 7)
     model.complete_job("Bins")
     assert plain["last_started"] == plain["last_done"]
+
+
+# ================================================================ 0.12.0: the timer
+
+
+def test_timer_records_minutes(model, clock):  # AT-13, BR-TIME-02..05
+    job = model.add_job("Oven", 90)
+    clock.t = clock.t.replace(hour=10, minute=0)
+    model.start_timer("Oven", by="person.alex")
+    assert job["timer"]["by"] == "person.alex"
+    clock.t = clock.t.replace(minute=30, second=10)
+    model.start_timer("Oven")  # again while running: nothing changes
+    assert model.timer_minutes(job) == 31  # rounded up
+    model.stop_timer("Oven")
+    assert job["timer"] is None and job["durations"][-1]["minutes"] == 31 and job["durations"][-1]["timed"]
+    assert job["last_done"] is None  # stopping alone doesn't mark it done
+    with pytest.raises(m.HouseholdError, match="no timer running"):
+        model.stop_timer("Oven")
+    model.start_timer("Oven")
+    model.cancel_timer("Oven")  # BR-TIME-04
+    assert job["timer"] is None and len(job["durations"]) == 1
+
+
+def test_done_with_timer_running_records_it(model, clock):  # AT-15, BR-TIME-03
+    job = model.add_job("Oven", 90)
+    model.start_timer("Oven")
+    clock.t += timedelta(minutes=20)
+    model.start_session("Sat", jobs=["Oven"])
+    model.set_session_job("Oven")
+    assert job["timer"] is None and job["last_done"] and job["durations"][-1]["minutes"] == 20
+    assert model.find_session("Sat")["ticks"][job["id"]]["at"] == job["last_done"]
+    other = model.add_job("Bins", 7)
+    model.start_timer("Bins")
+    clock.t += timedelta(minutes=5)
+    model.stop_timer("Bins", complete=True)
+    assert other["last_done"] and other["durations"][-1] == {
+        "at": other["last_done"], "minutes": 5, "by": None, "timed": True}
+
+
+def test_stale_timer_records_nothing(model, clock):  # BR-TIME-06
+    job = model.add_job("Oven", 90)
+    model.start_timer("Oven")
+    clock.t += timedelta(hours=13)
+    assert model.describe_job(job)["timer_stale"]
+    model.stop_timer("Oven")
+    assert job["durations"] == [] and job["timer"] is None
+    model.start_timer("Oven")
+    clock.t += timedelta(hours=13)
+    model.complete_job("Oven")
+    assert job["durations"] == [] and job["last_done"]
+    model.start_timer("Oven")
+    clock.t += timedelta(hours=13)
+    model.stop_timer("Oven", minutes=45)  # typed in: kept, but not as a timed run
+    assert job["durations"][-1]["minutes"] == 45 and not job["durations"][-1]["timed"]
+
+
+def test_measured_time(model, clock):  # AT-16, AT-17, BR-TIME-07
+    job = model.add_job("Oven", 90, estimate_minutes=40)
+    for minutes in (20, 22):
+        model.start_timer("Oven")
+        clock.t += timedelta(minutes=minutes)
+        model.stop_timer("Oven", complete=True)
+    assert model.describe_job(job)["measured_minutes"] is None  # AT-17: 2 runs
+    model.complete_job("Oven", minutes=90)  # typed, not timed: not counted
+    for minutes in (30, 25, 21):
+        model.start_timer("Oven")
+        clock.t += timedelta(minutes=minutes)
+        model.stop_timer("Oven", complete=True)
+    assert model.describe_job(job)["measured_minutes"] == 22  # AT-16: median of 20, 22, 30, 25, 21
+    assert job["estimate_minutes"] == 40  # never changed by itself

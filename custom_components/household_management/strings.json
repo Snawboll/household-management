@@ -250,6 +250,44 @@
         }
       }
     },
+    "start_timer": {
+      "name": "Start timer",
+      "description": "Start timing a job. It keeps running through a restart. Starting it again while it runs does nothing.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "The job's name or id."
+        }
+      }
+    },
+    "stop_timer": {
+      "name": "Stop timer",
+      "description": "Stop a job's timer and record how long it ran. With Complete, the job is marked done too. A timer left running over 12 hours records nothing unless you give the minutes.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "The job's name or id."
+        },
+        "complete": {
+          "name": "Complete",
+          "description": "Also mark the job done (a job with stages: the whole job)."
+        },
+        "minutes": {
+          "name": "Minutes",
+          "description": "Record this instead of the time the timer ran."
+        }
+      }
+    },
+    "cancel_timer": {
+      "name": "Cancel timer",
+      "description": "Throw a job's running timer away without recording anything.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "The job's name or id."
+        }
+      }
+    },
     "skip_job": {
       "name": "Skip job",
       "description": "Move a recurring job's due date one interval on, without recording it as done.",

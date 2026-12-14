@@ -611,3 +611,25 @@ async def test_stage_checklist_actions(hass, sydney, entry):  # BR-STAGE-08..11
     assert hass.states.get("sensor.chopping_board").state == "in_progress"
     with pytest.raises(ServiceValidationError, match="isn't ticked"):
         await call(hass, "untick_stage", job="Chopping board", stage="Buff")
+
+
+async def test_timer_actions(hass, sydney, entry, people):  # BR-TIME, AT-14
+    """Start, stop and cancel through actions; the timer is stored, so it survives a reload."""
+    await call(hass, "add_job", name="Oven", every_days=90)
+    await hass.services.async_call(DOMAIN, "start_timer", {"job": "Oven"}, blocking=True,
+                                   context=Context(user_id=people.id))
+    await hass.async_block_till_done()
+    attrs = hass.states.get("sensor.oven").attributes
+    assert attrs["timer_started"] and attrs["timer_by"] == "person.sam" and attrs["measured_minutes"] is None
+    assert await hass.config_entries.async_reload(entry.entry_id)  # AT-14
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.oven").attributes["timer_started"] == attrs["timer_started"]
+    reply = await hass.services.async_call(DOMAIN, "stop_timer", {"job": "Oven", "complete": True},
+                                           blocking=True, return_response=True)
+    assert reply["last_done"] and reply["timer"] is None and reply["durations"][-1]["timed"]
+    await call(hass, "start_timer", job="Oven")
+    await call(hass, "cancel_timer", job="Oven")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.oven").attributes["timer_started"] is None
+    with pytest.raises(ServiceValidationError, match="no timer running"):
+        await call(hass, "stop_timer", job="Oven")

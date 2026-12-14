@@ -45,6 +45,8 @@ MAX_ITEMS = 20  # materials or stages per job (BR-MAT-01, BR-STAGE-01)
 MAX_ITEM = 60  # characters in a material or a stage
 MAX_LEAD_DAYS = 60  # coming-due lead time (BR-DUE-01)
 MAX_WAIT_HOURS = 30 * 24  # a stage's wait after the one before (BR-STAGE-08)
+TIMER_STALE_HOURS = 12  # a timer running longer records nothing (BR-TIME-06)
+MEASURED_MIN_RUNS, MEASURED_OF_LAST = 3, 5  # measured time: median of the last 5 timed runs, from 3 (BR-TIME-07)
 MAX_SNOOZE_DAYS, DEFAULT_SNOOZE_DAYS = 30, 3  # BR-SKIP-03
 
 # Job kinds (BR-JOB-01, BR-ADHOC-01)
@@ -129,7 +131,7 @@ JOB_DEFAULTS: dict[str, Any] = {
     "kind": RECURRING,
     "estimate_minutes": None,
     "durations": [],
-    "timer": None,  # unused until the timer is built
+    "timer": None,  # {started, by} while a timer runs (BR-TIME-02, from 0.12.0)
     "raised": None,
     # 0.9.0 (storage minor version 3)
     "lead_days": None,
@@ -530,6 +532,13 @@ class HouseholdModel:
         job = self.require_job(ref)
         if minutes is not None:
             minutes = self._minutes(minutes, "How long it took")
+        # BR-TIME-03: done with a timer running stops it and records its time in one go
+        # (unless minutes were given, or it's stale: BR-TIME-06).
+        timed = False
+        if job.get("timer"):
+            if minutes is None and not self.timer_stale(job):
+                minutes, timed = self.timer_minutes(job), True
+            job["timer"] = None
         undo = {k: job.get(k) for k in UNDO_KEYS}
         undo["stage_ticks"] = list(job["stage_ticks"])
         now = self._ts()
@@ -546,7 +555,7 @@ class HouseholdModel:
         # (BR-STAGE-03, BR-SKIP-04).
         job["stage"], job["stage_ticks"], job["due_override"] = 0, [], None
         if minutes is not None:
-            job["durations"].append({"at": now, "minutes": minutes, "by": by or None})
+            job["durations"].append({"at": now, "minutes": minutes, "by": by or None, "timed": timed})
             del job["durations"][:-MAX_DURATIONS]
         session = self.session_of_job(job["id"])
         if session is not None:
@@ -558,6 +567,68 @@ class HouseholdModel:
                                     "area_id": job.get("area_id"), "kind": job["kind"],
                                     "minutes": minutes, "session_id": session["id"] if session else None})
         return job
+
+    # ----------------------------------------------------------- timer (BR-TIME)
+
+    def start_timer(self, ref: str, by: str | None = None) -> dict[str, Any]:
+        """BR-TIME-02/05: start timing a job (any kind). Kept in storage, so it survives
+        a restart. Each job has at most one; starting it again while it runs does nothing."""
+        job = self.require_job(ref)
+        if not job.get("timer"):
+            job["timer"] = {"started": self._ts(), "by": by or None}
+        return job
+
+    def timer_minutes(self, job: dict[str, Any]) -> int:
+        """Whole minutes the timer has run, rounded up, at least 1 (BR-TIME-03)."""
+        started = parse_ts((job.get("timer") or {}).get("started"))
+        if started is None:
+            return 1
+        seconds = (self._now() - started).total_seconds()
+        return max(1, min(MAX_MINUTES, -(-int(seconds) // 60)))
+
+    def timer_stale(self, job: dict[str, Any]) -> bool:
+        started = parse_ts((job.get("timer") or {}).get("started"))
+        return bool(started) and self._now() - started > timedelta(hours=TIMER_STALE_HOURS)
+
+    def stop_timer(self, ref: str, complete: bool = False, minutes: int | None = None,
+                   by: str | None = None) -> dict[str, Any]:
+        """BR-TIME-03: stop a job's timer and record how long it ran. With complete, the
+        job is done too, in one step (a staged job: the whole job). A stale timer
+        (BR-TIME-06) records nothing unless minutes are given."""
+        job = self.require_job(ref)
+        if not job.get("timer"):
+            raise HouseholdError(f"'{job['name']}' has no timer running")
+        if minutes is not None:
+            minutes, timed = self._minutes(minutes, "How long it took"), False
+        elif self.timer_stale(job):
+            minutes, timed = None, False
+        else:
+            minutes, timed = self.timer_minutes(job), True
+        job["timer"] = None
+        if complete:
+            self.complete_job(job["id"], by, minutes)
+            if timed and job["durations"]:
+                job["durations"][-1]["timed"] = True
+            return job
+        if minutes is not None:
+            job["durations"].append({"at": self._ts(), "minutes": minutes, "by": by or None, "timed": timed})
+            del job["durations"][:-MAX_DURATIONS]
+        return job
+
+    def cancel_timer(self, ref: str) -> dict[str, Any]:
+        """BR-TIME-04: throw a running timer away, recording nothing."""
+        job = self.require_job(ref)
+        job["timer"] = None
+        return job
+
+    def measured_minutes(self, job: dict[str, Any]) -> int | None:
+        """BR-TIME-07: the median of the last 5 timed runs, once there are 3."""
+        runs = [row["minutes"] for row in job.get("durations") or [] if row.get("timed")][-MEASURED_OF_LAST:]
+        if len(runs) < MEASURED_MIN_RUNS:
+            return None
+        runs.sort()
+        mid = len(runs) // 2
+        return runs[mid] if len(runs) % 2 else round((runs[mid - 1] + runs[mid]) / 2)
 
     def raise_job(self, ref: str) -> dict[str, Any]:
         """BR-ADHOC-02: an ad hoc job needs doing: it's needed, raised now. Raising one
@@ -783,6 +854,11 @@ class HouseholdModel:
             "round_started": job["stage_ticks"][0]["at"] if job["stage_ticks"] else None,
             # BR-STAGE-11: the finished round's ticks, while it can still be unticked
             "finished_ticks": self._finished_ticks(job),
+            # BR-TIME-02..07
+            "timer_started": (job.get("timer") or {}).get("started"),
+            "timer_by": (job.get("timer") or {}).get("by"),
+            "timer_stale": self.timer_stale(job),
+            "measured_minutes": self.measured_minutes(job),
         }
 
     def _finished_ticks(self, job: dict[str, Any]) -> list[dict[str, Any]] | None:

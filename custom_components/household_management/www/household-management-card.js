@@ -13,6 +13,8 @@
  *
  * Display first (BR-UI-06): a tap on the tick or a stage ticks it; a tap on a job opens
  * its details, read-only, with an Edit button that turns the sheet into the editor.
+ * The details also hold the job's actions: done (or the next stage), the timer, and
+ * Skip and Snooze for recurring jobs.
  *
  * Plain web component, no build step and no external imports. It subscribes to
  * `household_management/subscribe` for a live snapshot and changes things only
@@ -22,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.11.1";
+const VERSION = "0.12.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -51,6 +53,11 @@ const whenText = (iso) => {
   if (diff === 1) return `tomorrow ${clock(d)}`;
   if (Math.abs(diff) < 7) return `${d.toLocaleDateString("en-AU", { weekday: "short" })} ${clock(d)}`;
   return d.toLocaleDateString("en-AU", { day: "numeric", month: "short" });
+};
+// BR-TIME: a running timer's elapsed time, e.g. "12 min", "1 h 5 min".
+const elapsed = (iso) => {
+  const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+  return m < 1 ? "<1 min" : durText(m);
 };
 const waitText = (h) => (h % 24 === 0 ? `+${h / 24}d` : `+${h}h`);
 // Stages as typed in the edit sheet: "Oil +1d" for a stage that waits.
@@ -191,6 +198,16 @@ const STYLE = `
   .mats { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 12px; }
   .mats li { display: flex; gap: 8px; align-items: center; }
   .mats li::before { content: "✓"; color: var(--success-color, #43a047); font-weight: 700; }
+  .acts { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+  .acts .btn.big { min-height: 52px; font-size: 1.05em; width: 100%; }
+  .acts .line { display: flex; gap: 8px; flex-wrap: wrap; }
+  .acts .line .btn { flex: 1 1 0; min-width: 120px; }
+  .timer { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
+  .timer .t { flex: 1; font-weight: 600; color: var(--primary-color); font-variant-numeric: tabular-nums; }
+  .timer.stale { background: color-mix(in srgb, var(--warning-color, #f59e0b) 14%, transparent); }
+  .timer.stale .t { color: var(--warning-color, #f59e0b); font-weight: 500; }
+  .tag.run { background: color-mix(in srgb, var(--primary-color) 15%, transparent); color: var(--primary-color); }
+  .linkbtn { color: var(--primary-color); font-size: .85em; padding: 6px 0; text-decoration: underline; }
   .notes { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px 14px; border-radius: 12px; font-size: .92em; line-height: 1.45;
     background: color-mix(in srgb, var(--secondary-background-color) 70%, transparent); color: var(--primary-text-color); border-left: 3px solid var(--divider-color); }
   .dlg .li.stg { align-items: center; min-height: 52px; }
@@ -271,6 +288,10 @@ class HouseholdManagementCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    if (this._timerTick) {
+      clearInterval(this._timerTick);
+      this._timerTick = null;
+    }
     if (this._unsub) {
       const unsub = this._unsub;
       this._unsub = null;
@@ -329,6 +350,21 @@ class HouseholdManagementCard extends HTMLElement {
     if (this._picker && !this.shadowRoot.getElementById("sheet").hidden) this._pickerSheet(this._picker);
     if (this._stagesFor && !this.shadowRoot.getElementById("sheet").hidden) this._stageSheet(this._stagesFor);
     if (this._detailFor && !this.shadowRoot.getElementById("sheet").hidden) this._detailSheet(this._detailFor);
+    this._tickTimers();
+  }
+
+  _tickTimers() {
+    // BR-TIME: running timers count up on screen, so redraw every 30 s while any run.
+    const running = (this._data?.jobs || []).some((j) => j.timer_started);
+    if (running && !this._timerTick) {
+      this._timerTick = setInterval(() => {
+        this._render();
+        if (this._detailFor && !this.shadowRoot.getElementById("sheet").hidden) this._detailSheet(this._detailFor);
+      }, 30000);
+    } else if (!running && this._timerTick) {
+      clearInterval(this._timerTick);
+      this._timerTick = null;
+    }
   }
 
   async _call(service, data = {}) {
@@ -508,7 +544,7 @@ class HouseholdManagementCard extends HTMLElement {
     return `<div class="row">
       <span class="dot ${esc(j.status)}"></span>
       <div class="main" data-action="job-details" data-id="${esc(j.id)}">
-        <div class="name ${gone ? "done-name" : ""}">${esc(j.name)}${this._initials(j.owner)}${j.session ? `<span class="tag">${esc(j.session)}</span>` : ""}</div>
+        <div class="name ${gone ? "done-name" : ""}">${esc(j.name)}${this._initials(j.owner)}${j.session ? `<span class="tag">${esc(j.session)}</span>` : ""}${j.timer_started ? `<span class="tag run">⏱ ${esc(elapsed(j.timer_started))}</span>` : ""}</div>
         <div class="sub ${late ? "late" : ""}">${bits}</div>${noteLine(j.note)}${matText(j)}
       </div>
       ${idle ? `<button class="raise" data-action="raise" data-id="${esc(j.id)}" aria-label="Raise ${esc(j.name)}: it needs doing">Raise</button>` : ""}
@@ -722,6 +758,30 @@ class HouseholdManagementCard extends HTMLElement {
         this._toast(r.next_due ? `✓ ${job?.name || "Done"} · next ${fmtDay(r.next_due)}` : `✓ ${job?.name || "Done"}`);
         return;
       }
+      case "finish": {
+        // The whole job, whatever stage it's on (BR-STAGE-05).
+        const job = this._data.jobs.find((j) => j.id === id);
+        const r = await this._call("complete_job", { job: id });
+        if (r) this._toast(r.next_due ? `✓ ${job?.name || "Done"} · next ${fmtDay(r.next_due)}` : `✓ ${job?.name || "Done"}`);
+        return;
+      }
+      case "timer-start":
+        if (await this._call("start_timer", { job: id })) this._toast("Timer started");
+        return;
+      case "timer-stop": {
+        const r = await this._call("stop_timer", { job: id });
+        const row = r?.durations?.[r.durations.length - 1];
+        if (r) this._toast(row ? `Recorded ${durText(row.minutes)}` : "Stopped");
+        return;
+      }
+      case "timer-cancel":
+        if (await this._call("cancel_timer", { job: id })) this._toast("Timer cancelled");
+        return;
+      case "use-measured": {
+        const box = this.shadowRoot.getElementById("f-est");
+        if (box) box.value = el.dataset.minutes;
+        return;
+      }
       case "stages":
         return this._stageSheet(id);
       case "stage-toggle": {
@@ -843,7 +903,7 @@ class HouseholdManagementCard extends HTMLElement {
         const job = this._data.jobs.find((j) => j.id === id);
         const r = await this._call(action === "skip" ? "skip_job" : "snooze_job", { job: id });
         if (r) {
-          this._closeSheet();
+          if (!this._detailFor) this._closeSheet(); // on the details, stay and show the new date
           this._toast(`${action === "skip" ? "Skipped" : "Snoozed"} ${job?.name || "job"} · next ${fmtDay(r.next_due)}`);
         }
         return;
@@ -883,6 +943,30 @@ class HouseholdManagementCard extends HTMLElement {
     return `<span class="lchip"${c ? ` style="--c:${esc(c)}"` : ""}>${l.icon && customElements.get("ha-icon") ? `<ha-icon icon="${esc(l.icon)}"></ha-icon>` : ""}${esc(l.name)}</span>`;
   }
 
+  _detailActions(job) {
+    // The job's own actions, on its details (display mode still: each is one clear tap).
+    const id = esc(job.id);
+    const gone = job.kind === "once" && job.status === "done";
+    const idle = job.kind === "adhoc" && job.status !== "needed";
+    const t = job.timer_started;
+    const timer = !t ? `<button class="btn" data-action="timer-start" data-id="${id}">▶ Start timer</button>`
+      : job.timer_stale ? `<div class="timer stale"><span class="t">⏱ Over 12 h: it won't be recorded</span>
+          <button class="btn small" data-action="timer-cancel" data-id="${id}">Cancel timer</button></div>`
+      : `<div class="timer"><span class="t">⏱ ${esc(elapsed(t))}${job.timer_by && this._person(job.timer_by) ? ` · ${esc(this._person(job.timer_by).name)}` : ""}</span>
+          <button class="btn small" data-action="timer-stop" data-id="${id}" title="Record the time without marking it done">Stop</button>
+          <button class="btn small" data-action="timer-cancel" data-id="${id}" title="Throw the time away">Cancel</button></div>`;
+    const done = gone ? "" : job.stage_count
+      ? `<button class="btn primary big" data-action="done" data-id="${id}">✓ ${esc(job.stage_name)}${job.stage_number === job.stage_count ? " · finishes the job" : ""}</button>
+         <div class="line"><button class="btn" data-action="finish" data-id="${id}">Finish whole job</button></div>`
+      : `<button class="btn primary big" data-action="done" data-id="${id}">✓ Mark done${t && !job.timer_stale ? ` · ${esc(elapsed(t))}` : ""}</button>`;
+    const more = [
+      idle ? `<button class="btn" data-action="raise" data-id="${id}">Raise: it needs doing</button>` : "",
+      job.kind === "recurring" ? `<button class="btn" data-action="skip" data-id="${id}" title="Move it one interval on without doing it">Skip this time</button>
+        <button class="btn" data-action="snooze" data-id="${id}" title="Push this due date out 3 days">Snooze 3 days</button>` : "",
+    ].join("");
+    return `<div class="acts">${done}${gone ? "" : timer}${more.trim() ? `<div class="line">${more}</div>` : ""}</div>`;
+  }
+
   _detailSheet(id) {
     // BR-UI-06/07: a job's details, read-only. Nothing here changes it apart from the
     // stage list, which opens the checklist; Edit turns the sheet into the editor.
@@ -906,7 +990,8 @@ class HouseholdManagementCard extends HTMLElement {
         ? `${esc(fmtDay(job.last_done.slice(0, 10)))}${job.last_done_by && person(job.last_done_by) ? ` <small>by ${esc(person(job.last_done_by))}</small>` : ""}` : "Never"),
       fact("mdi:door", "🚪", "Room", esc(job.room || "Any room")),
       fact("mdi:account", "👤", "Usually done by", esc(job.owner ? person(job.owner) || job.owner : "Anyone")),
-      job.estimate_minutes ? fact("mdi:timer-outline", "⏱️", "Estimate", esc(estText(job.estimate_minutes))) : "",
+      job.estimate_minutes || job.measured_minutes ? fact("mdi:timer-outline", "⏱️", "Estimate",
+        `${job.estimate_minutes ? esc(estText(job.estimate_minutes)) : "None"}${job.measured_minutes ? ` <small>· measured ${esc(durText(job.measured_minutes))}</small>` : ""}`) : "",
       job.session ? fact("mdi:playlist-check", "📋", "Session", esc(job.session)) : "",
     ].join("");
     let stages = "";
@@ -932,9 +1017,10 @@ class HouseholdManagementCard extends HTMLElement {
       <div class="det-head"><h2>${esc(job.name)}${this._initials(job.owner)}</h2><span class="schip ${chipCls}">${esc(chipText)}</span></div>
       <div class="det-sched">${esc(sched.filter(Boolean).join(" · "))}</div>
       <div class="facts">${facts}</div>
+      ${this._detailActions(job)}
       ${stages}${labels}${mats}${notes}
       <div class="row2"><button class="btn" data-action="close">Close</button>
-        <button class="btn primary" data-action="edit-job" data-id="${esc(job.id)}">Edit</button></div>`;
+        <button class="btn" data-action="edit-job" data-id="${esc(job.id)}">Edit</button></div>`;
     this.shadowRoot.getElementById("sheet").hidden = false;
   }
 
@@ -1009,6 +1095,7 @@ class HouseholdManagementCard extends HTMLElement {
       ${job ? "" : `<label class="check" id="f-raised-wrap"${kind === "adhoc" ? "" : " hidden"}><input type="checkbox" id="f-raised" checked> Needs doing now</label>`}
       <label for="f-est">Estimate (minutes)</label>
       <input id="f-est" type="number" min="1" max="1440" inputmode="numeric" placeholder="Optional, e.g. 20" value="${esc(job?.estimate_minutes ?? "")}">
+      ${job?.measured_minutes ? `<button type="button" class="linkbtn" data-action="use-measured" data-minutes="${job.measured_minutes}">Use measured time (${esc(durText(job.measured_minutes))})</button>` : ""}
       <label for="f-room">Room</label>
       <select id="f-room"><option value="">No particular room</option>${areas}</select>
       <label for="f-owner">Usually done by</label>
@@ -1020,9 +1107,6 @@ class HouseholdManagementCard extends HTMLElement {
       ${(job?.labels || []).length ? `<div class="sub">Labels: ${esc(job.labels.map((l) => this._data.labels?.find((x) => x.label_id === l)?.name || l).join(", "))}</div>` : ""}
       <label for="f-note">Notes</label>
       <textarea id="f-note" maxlength="500" placeholder="e.g. which product to use, where things go">${esc(job?.note || "")}</textarea>
-      ${job?.kind === "recurring" ? `<div class="row2">
-        <button class="btn" data-action="skip" data-id="${esc(job.id)}" title="Move it one interval on without doing it">Skip this time</button>
-        <button class="btn" data-action="snooze" data-id="${esc(job.id)}" title="Push this due date out 3 days">Snooze 3 days</button></div>` : ""}
       <div class="row2">
         ${job ? `<button class="btn danger" data-action="delete-job" data-id="${esc(job.id)}">Delete</button>
           <button class="btn" data-action="job-details" data-id="${esc(job.id)}">Cancel</button>` : `<button class="btn" data-action="close">Cancel</button>`}
