@@ -24,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.14.0";
+const VERSION = "0.14.1";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -221,6 +221,9 @@ const STYLE = `
   .st.cur .nm { font-weight: 600; }
   .st .when { margin-left: auto; font-size: .8em; color: var(--secondary-text-color); }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .lchip.lpick { cursor: pointer; opacity: .55; border: 1px dashed currentColor; }
+  .lchip.lpick.on { opacity: 1; border-style: solid; }
+  #f-labels { margin-bottom: 8px; }
   .lchip { --c: var(--primary-color); display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px; border-radius: 999px; font-size: .85em; font-weight: 500;
     color: var(--c); background: color-mix(in srgb, var(--c) 15%, transparent); border: 1px solid color-mix(in srgb, var(--c) 35%, transparent); --mdc-icon-size: 16px; }
   .mats { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 12px; }
@@ -1060,10 +1063,20 @@ class HouseholdManagementCard extends HTMLElement {
     return customElements.get("ha-icon") ? `<ha-icon icon="${esc(mdi)}"></ha-icon>` : emoji;
   }
 
-  _labelChip(id) {
-    const l = this._data.labels?.find((x) => x.label_id === id) || { name: id };
+  _labelChip(id, pick = null) {
+    // pick: null for a plain chip; true or false for a toggle in the editor (BR-LABEL-05).
+    const l = this._data.all_labels?.find((x) => x.label_id === id) || this._data.labels?.find((x) => x.label_id === id) || { name: id };
     const c = l.color ? (/^(#|rgb|hsl)/.test(l.color) ? l.color : `var(--${l.color}-color, var(--primary-color))`) : "";
-    return `<span class="lchip"${c ? ` style="--c:${esc(c)}"` : ""}>${l.icon && customElements.get("ha-icon") ? `<ha-icon icon="${esc(l.icon)}"></ha-icon>` : ""}${esc(l.name)}</span>`;
+    const inner = `${l.icon && customElements.get("ha-icon") ? `<ha-icon icon="${esc(l.icon)}"></ha-icon>` : ""}${esc(l.name)}`;
+    const style = c ? ` style="--c:${esc(c)}"` : "";
+    if (pick === null) return `<span class="lchip"${style}>${inner}</span>`;
+    return `<button type="button" class="lchip lpick ${pick ? "on" : ""}"${style} data-label="${esc(id)}" aria-pressed="${pick}">${pick ? "✓ " : ""}${inner}</button>`;
+  }
+
+  _labelOptions(job) {
+    // Every label in HA (by name), with the job's own first in case HA no longer lists one.
+    const all = (this._data.all_labels || this._data.labels || []).map((l) => l.label_id);
+    return [...new Set([...(job?.labels || []), ...all])];
   }
 
   _detailActions(job) {
@@ -1236,7 +1249,9 @@ class HouseholdManagementCard extends HTMLElement {
       <input id="f-mat" maxlength="600" placeholder="Optional, e.g. Bin bags, Spray" value="${esc((job?.materials || []).join(", "))}">
       <label for="f-stages">Stages (one per line, in order; end one with +1d or +8h if it has to wait after the one before)</label>
       <textarea id="f-stages" placeholder="Optional, e.g.&#10;Fill&#10;Put on&#10;Empty +8h">${esc(stageLines(job).join("\n"))}</textarea>
-      ${(job?.labels || []).length ? `<div class="sub">Labels: ${esc(job.labels.map((l) => this._data.labels?.find((x) => x.label_id === l)?.name || l).join(", "))}</div>` : ""}
+      <label>Labels</label>
+      <div class="chips" id="f-labels" role="group" aria-label="Labels">${this._labelOptions(job).map((l) => this._labelChip(l, (job?.labels || []).includes(l))).join("")}</div>
+      <input id="f-newlabel" maxlength="100" placeholder="Add a new label, e.g. Cleaner" aria-label="New label">
       <label for="f-note">Notes</label>
       <textarea id="f-note" maxlength="500" placeholder="e.g. which product to use, where things go">${esc(job?.note || "")}</textarea>
       <div class="row2">
@@ -1244,6 +1259,13 @@ class HouseholdManagementCard extends HTMLElement {
           <button class="btn" data-action="job-details" data-id="${esc(job.id)}">Cancel</button>` : `<button class="btn" data-action="close">Cancel</button>`}
         <button class="btn primary" data-action="save-job" data-id="${esc(job?.id || "")}">${job ? "Save" : "Add job"}</button>
       </div>`;
+    // BR-LABEL-05: tap a label to put it on or take it off.
+    this.shadowRoot.getElementById("f-labels").addEventListener("click", (e) => {
+      const b = e.target.closest(".lpick");
+      if (!b) return;
+      const on = !b.classList.contains("on");
+      b.outerHTML = this._labelChip(b.dataset.label, on);
+    });
     const sel = this.shadowRoot.getElementById("f-every");
     const days = this.shadowRoot.getElementById("f-days");
     sel.addEventListener("change", () => {
@@ -1287,11 +1309,14 @@ class HouseholdManagementCard extends HTMLElement {
     const note = $("f-note").value;
     const materials = $("f-mat").value.split(",").map((x) => x.trim()).filter(Boolean);
     const stages = $("f-stages").value.split("\n").map((x) => x.trim()).filter(Boolean);
+    const labels = [...this.shadowRoot.querySelectorAll("#f-labels .lpick.on")].map((b) => b.dataset.label)
+      .concat($("f-newlabel").value.split(",").map((x) => x.trim()).filter(Boolean));
     if (stages.length === 1) return this._toast("A job needs at least two stages, or none");
     const often = kind === "recurring" ? { every_days: every, lead_days: lead } : {};
     const old = id ? this._data.jobs.find((j) => j.id === id) : null;
     // Only send stages when they changed: a new list starts again at the first stage.
     const stagesChanged = !old || stageLines(old).join("\n") !== stages.join("\n");
+    const labelsChanged = !old || [...(old.labels || [])].sort().join("\n") !== [...labels].sort().join("\n");
     // Close straight away (the save can take a moment on a phone). If it fails, the
     // sheet comes back as it was, with the error in the toast.
     const sheet = this.shadowRoot.getElementById("sheet");
@@ -1300,12 +1325,12 @@ class HouseholdManagementCard extends HTMLElement {
     const r = id
       ? await this._call("update_job", {
           job: id, name, kind, ...often, estimate_minutes: est, room: room || null, owner: owner || null, note, materials,
-          ...(stagesChanged ? { stages } : {}),
+          ...(stagesChanged ? { stages } : {}), ...(labelsChanged ? { labels } : {}),
         })
       : await this._call("add_job", {
           name, kind, ...often, ...(kind === "adhoc" ? { raised: $("f-raised").checked } : {}),
           ...(est !== null ? { estimate_minutes: est } : {}), ...(room ? { room } : {}), ...(owner ? { owner } : {}), ...(note.trim() ? { note } : {}),
-          ...(materials.length ? { materials } : {}), ...(stages.length ? { stages } : {}),
+          ...(materials.length ? { materials } : {}), ...(stages.length ? { stages } : {}), ...(labels.length ? { labels } : {}),
         });
     if (r) {
       if (sheet.hidden) this._closeSheet(); // unless another sheet was opened meanwhile

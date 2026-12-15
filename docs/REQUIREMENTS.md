@@ -110,6 +110,7 @@ Step 2 of the Jobs system specification (section 5.4).
 | BR-LABEL-01 | A job's labels are the HA labels on its device and on its sensor entity, combined. The integration stores none of its own. `add_job` and `update_job` take `labels` (names or ids; missing ones are created) and set them on the device. |
 | BR-LABEL-02 | Every event about a job carries `labels` (ids) and `room`. |
 | BR-LABEL-03 | `complete_job`, `complete_stage`, `set_stages`, `raise_job`, `skip_job` and `snooze_job` take `label` in place of `job` and act on every job with it, in one change. A label that doesn't exist, or that no job has, is refused with a message saying so. |
+| BR-LABEL-05 | From 0.14.1 the job editor has a label picker: every label in HA as a chip, tapped to put it on or take it off the job, and a box to add new labels (comma between each; made in HA if they don't exist). Saving sends `labels` only when they changed. Before this the editor only listed a job's labels, so they could be changed only through the `update_job` action or on the job's device. |
 
 Linking to shopping and finance (BR-LINK) is done in HA automations on these events, not in the integration.
 

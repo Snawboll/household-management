@@ -79,6 +79,8 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
 
     # What the card did, checked in HA.
     assert hass.states.get("sensor.change_the_sheets").state == "done"
+    assert sorted(hass.states.get("sensor.change_the_sheets").attributes["labels"]) == ["cleaner", "weekly"]  # BR-LABEL-05
+    assert hass.states.get("sensor.wipe_out_the_fridge").attributes["labels"] == []
     vac = hass.states.get("sensor.vacuum_the_couch")
     assert vac is not None and vac.attributes["room"] == "Lounge" and vac.attributes["every_days"] == 14
     assert vac.attributes["kind"] == "recurring" and vac.attributes["estimate_minutes"] == 15

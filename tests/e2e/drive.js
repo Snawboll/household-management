@@ -277,6 +277,21 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await expect(/By room/, "remounted");
   if ((await card.locator("select[data-key=label]").inputValue()) === "") throw new Error("filter not remembered");
   await click("[data-action=filter-clear]");
+
+  // Labels are set and changed in the editor (BR-LABEL-05).
+  await openEdit("Change the sheets");
+  if (await card.locator("#f-labels .lpick.on").count()) throw new Error("sheets has no labels yet");
+  await click('#f-labels .lpick[data-label="weekly"]');
+  if ((await card.locator("#f-labels .lpick.on").count()) !== 1) throw new Error("label didn't toggle on");
+  await card.locator("#f-newlabel").fill("Cleaner");
+  await shot("4e-label-picker");
+  await save("labels");
+  await row("Change the sheets").locator(".main .name").click();
+  await expect(/Labels[\s\S]*Cleaner[\s\S]*Weekly/, "labels saved and shown");
+  await click("#dlg [data-action=close]");
+  await openEdit("Wipe out the fridge");
+  await click('#f-labels .lpick.on[data-label="weekly"]'); // take it off
+  await save("label removed");
   await mount({ show: "session" });
   await expect(/No sessions open/, "no sessions");
   await click("#body [data-action=new-session]");

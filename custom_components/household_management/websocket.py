@@ -49,6 +49,10 @@ def snapshot(manager) -> dict[str, Any]:
             ({"label_id": i, "name": i, "color": None, "icon": None, **label_info.get(i, {})} for i in used),
             key=lambda x: x["name"].casefold(),
         ),
+        # Every label in HA, for the editor's label picker (BR-LABEL-05).
+        "all_labels": sorted(
+            ({"label_id": i, **info} for i, info in label_info.items()), key=lambda x: x["name"].casefold()
+        ),
         "people": people(manager.hass),
     }
 
