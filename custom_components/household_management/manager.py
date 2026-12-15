@@ -285,8 +285,8 @@ class HouseholdManager:
 
     @callback
     def set_job_labels(self, job_id: str, labels: list[str] | str | None) -> None:
-        """Set the labels on a job's device, making any that don't exist yet. Labels on
-        its sensor entity are left alone."""
+        """Set the labels on a job's device, making any that don't exist yet. A label
+        not in the new set is taken off its sensor entity too."""
         try:
             names = HouseholdModel._items(labels, "labels")
         except HouseholdError as err:
@@ -295,6 +295,13 @@ class HouseholdManager:
         device = self.ensure_job_device(job_id)
         if device is not None and device.labels != ids:
             dr.async_get(self.hass).async_update_device(device.id, labels=ids)
+        # A label taken off goes from the job's sensor too, where it may have been put
+        # by hand (BR-LABEL-01/05); labels are only added on the device.
+        ent_reg = er.async_get(self.hass)
+        if entity_id := ent_reg.async_get_entity_id("sensor", DOMAIN, f"{self.entry_id}_job_{job_id}_status"):
+            entry = ent_reg.async_get(entity_id)
+            if entry is not None and entry.labels - ids:
+                ent_reg.async_update_entity(entity_id, labels=entry.labels & ids)
 
     @callback
     def jobs_with_label(self, value: str) -> list[str]:

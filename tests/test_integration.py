@@ -455,6 +455,13 @@ async def test_labels_through_actions_and_on_events(hass, sydney, entry, rooms, 
     await call(hass, "update_job", job="Water the plants", labels=[])
     await hass.async_block_till_done()
     assert hass.states.get("sensor.water_the_plants").attributes["labels"] == []
+    # The card's picker sends the whole set: one put on the sensor by hand comes off too (BR-LABEL-05).
+    await call(hass, "update_job", job="Dust", labels=["outside", "Cleaner"])
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.dust").attributes["labels"] == ["cleaner", "outside"]
+    await call(hass, "update_job", job="Dust", labels=["cleaner"])
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.dust").attributes["labels"] == ["cleaner"]
 
 
 async def test_coming_due_fires_once_with_labels(hass, sydney, entry, freezer):  # BR-DUE, AT-27
