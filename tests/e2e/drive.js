@@ -45,7 +45,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
     const dlg = await card.evaluate((el) => el.shadowRoot.getElementById("dlg")?.textContent || "");
     throw new Error(`Expected ${re} (${label}). Sheet says: ${dlg.replace(/\s+/g, " ").slice(0, 800)} Card says: …${all.replace(/\s+/g, " ").slice(-800)}`);
   };
-  const row = (name) => card.locator(".row", { hasText: name });
+  const row = (name) => card.locator("#body .rt", { hasText: name }); // every job is a tile (BR-UI-11)
   // A tap on a job shows its details, read-only; Edit opens the editor (BR-UI-06).
   const openEdit = async (name) => {
     await row(name).locator(".main").click();
@@ -75,9 +75,9 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await shot("1-jobs-by-room");
 
   // Three lanes (BR-UI-10): the daily routine is a chip in the strip, not a row.
-  const strip = await card.evaluate((el) => [...el.shadowRoot.querySelectorAll("#body .strip .rt .name")].map((n) => n.textContent.trim()));
+  const strip = await card.evaluate((el) => [...el.shadowRoot.querySelectorAll("#body .strip.routines .rt .name")].map((n) => n.textContent.trim()));
   if (strip.join("|") !== "Feed the cat") throw new Error("routine strip: " + strip.join("|"));
-  if (await row("Feed the cat").count()) throw new Error("a routine also shows as a row");
+  if ((await row("Feed the cat").count()) !== 1) throw new Error("a routine shows twice");
   const catSub = (await card.locator('.rt:has-text("Feed the cat") .sub').textContent()).trim();
   if (catSub !== "Due now") throw new Error(`a day late isn't overdue for a daily job (BR-DUE-07): ${catSub}`);
   await shot("1d-lanes");
@@ -126,8 +126,8 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   if (await card.evaluate((el) => el.shadowRoot.getElementById("sheet").hidden)) throw new Error("sheet not shown again after a failed save");
   if ((await card.locator("#f-name").inputValue()) !== "Vacuum the couch") throw new Error("typed name lost after a failed save");
   await click("#dlg [data-action=close]");
-  await expect(/📝 Lift the cushions out first/, "job note shown");
-  await expect(/Fortnightly · ~15 min/, "estimate shown");
+  // Tiles keep to one status line: notes and the estimate are on the details (BR-UI-11).
+  if ((await row("Vacuum the couch").locator(".sub").textContent()).includes("Lift")) throw new Error("note on the tile");
 
   // An ad hoc job: no schedule, raised when it's added (BR-ADHOC-01, BR-ADHOC-03).
   await click("[data-action=new-job]");
@@ -140,15 +140,15 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await shot("2c-new-adhoc-job");
   await save("new staged");
   await expect(/Added Clean the windows/, "ad hoc job added");
-  await expect(/Raised today · Ad hoc · ~45 min/, "raised, with estimate");
+  await expect(/Clean the windows\s*Raised today/, "raised, with estimate");
   await shot("2d-adhoc-raised");
   await row("Clean the windows").locator("[data-action=done]").click();
-  await expect(/Not needed · done today/, "idle after done, still listed");
+  await expect(/Clean the windows\s*✓ \d/, "idle after done, still listed");
   if (!(await row("Clean the windows").locator("[data-action=raise]").count())) throw new Error("no raise control on an idle ad hoc job");
   await shot("2e-adhoc-idle");
   await row("Clean the windows").locator("[data-action=raise]").click();
   await expect(/Clean the windows raised/, "raise toast");
-  await expect(/Raised today · Ad hoc/, "raised again");
+  await expect(/Clean the windows\s*Raised today/, "raised again");
   if (await row("Clean the windows").locator("[data-action=raise]").count()) throw new Error("raise control still shown on a raised job");
 
   // ------------------------------------------------ 0.9.0: stages and materials (BR-STAGE, BR-MAT)
@@ -161,15 +161,13 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await shot("3-new-staged-job");
   await save("lead time");
   await expect(/Fill \(1 of 3\)/, "first stage shown");
-  await expect(/🧺 Detergent, Pegs/, "materials shown");
   await row("Do the washing").locator("[data-action=done]").click();
   await expect(/✓ Fill · next: Put on/, "stage toast");
   await expect(/Put on next \(2 of 3\)/, "second stage, in progress");
-  await expect(/Started \d/, "started time instead of due");
   await shot("4-staged-job");
 
   // The stage checklist: tick ahead, untick to step back, reopen a finished job (BR-STAGE-11).
-  await click('.row:has-text("Do the washing") [data-action=stages]');
+  await click('#body .rt:has-text("Do the washing") [data-action=stages]');
   await expect(/In progress · started/, "checklist open");
   await shot("4b-stage-checklist");
   await click('#dlg [data-action=stage-toggle][data-stage="3"]'); // Put on and Empty: done
@@ -188,7 +186,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await expect(/Empty ready/, "waiting stage");
   await row("Do the washing").locator(".main .name").click();
   await expect(/In progress[\s\S]*Fortnightly[\s\S]*Room[\s\S]*Bathroom[\s\S]*Stages\s*2 of 3 done/, "details sheet");
-  await expect(/Detergent, Pegs/, "materials in details");
+  await expect(/Materials[\s\S]*Detergent[\s\S]*Pegs/, "materials in details");
   await shot("4c-job-details");
   await click("#dlg [data-action=edit-job]");
   await click('#dlg [data-action=job-details]'); // Cancel goes back to the details
@@ -344,7 +342,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   if (await card.locator("#f-often").isVisible()) throw new Error("how often shown for a once-off job");
   if (await card.locator("#f-raised").isVisible()) throw new Error("needs doing now shown for a once-off job");
   await save("once-off");
-  await expect(/Added today · Once-off/, "once-off added");
+  await expect(/Added today/, "once-off added");
   await row("Fix the gate").locator("[data-action=done]").click();
   await expect(/Done today · goes in 7 days/, "once-off done");
   await shot("12-one-persons-jobs");

@@ -75,7 +75,7 @@ with one-tap ticks, the current stage, materials, a **Raise** button on idle ad 
 time** and **Snooze** for recurring jobs; **Edit** there opens the editor, so a stray tap can't change a
 job's settings. A timed job records how long it took, and after 3 timed runs shows its measured time. `show: session` has **＋ Session**: name it,
 say how long you've got, and pick jobs room by room, with a hint for which fit, or stick it to a room.
-Jobs come in three lanes: **Routines** (weekly or more often) as a strip of quick ticks, then the other **Jobs**,
+Every job shows as a compact tile with a coloured status edge and a tick. Jobs come in three lanes: **Routines** (weekly or more often) as a strip of quick ticks, then the other **Jobs**,
 then staged **Projects**. New jobs start spread out over their first interval rather than all due at once
 (**Spread them out** does the same for older never-done jobs), and a job only turns red once it's late by
 a quarter of its interval. `show: rooms` shows just the sticky room sessions. Tap a room or section header (or a session's title) to fold it away, or use **Collapse all**;
