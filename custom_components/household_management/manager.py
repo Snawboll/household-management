@@ -20,7 +20,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, SIGNAL_JOB_ADDED, SIGNAL_SESSION_ADDED, STORAGE_MINOR_VERSION, STORAGE_VERSION
-from .model import HouseholdError, HouseholdModel, default_data, normalise
+from .model import ROUTINE_LABEL, HouseholdError, HouseholdModel, default_data, normalise
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -64,6 +64,7 @@ class HouseholdManager:
         self.model = HouseholdModel(
             now=dt_util.now, today=lambda: dt_util.now().date(), fire=self._fire
         )
+        self.model.routine_check = self._is_routine
         self._listeners: list[Callable[[], None]] = []
         self._unsubs: list[CALLBACK_TYPE] = []
         self.device_id: str | None = None  # the household's own device, set up in __init__
@@ -276,6 +277,12 @@ class HouseholdManager:
         if label is None and create:
             label = reg.async_create(value.strip())
         return label.label_id if label else None
+
+    @callback
+    def _is_routine(self, job_id: str) -> bool:
+        """BR-UI-15: a job is a routine when it has the Routine label."""
+        label = self.label_id(ROUTINE_LABEL)
+        return label is not None and label in self.job_labels(job_id)
 
     @callback
     def label_info(self) -> dict[str, dict[str, Any]]:

@@ -862,22 +862,17 @@ def test_overdue_is_in_proportion(model, clock):  # BR-DUE-07
     assert model.status(yearly) == m.DUE and not model.is_overdue(yearly)
     clock.advance(92 - 14)
     assert model.is_overdue(yearly)
-    assert model.describe_job(weekly)["routine"] and not model.describe_job(yearly)["routine"]
+    assert not model.describe_job(weekly)["routine"]  # BR-UI-15: only the Routine label makes one
 
 
-def test_action_object_and_routine_mode(model):  # BR-JOB-10, BR-UI-12
+def test_action_object_and_routine_label(model):  # BR-JOB-10, BR-UI-15
     oven = model.add_job("Clean the oven", 90, action="clean", object="oven")
-    assert oven["action"] == "Clean" and oven["object"] == "Oven" and oven["routine_mode"] == "auto"
-    assert not model.is_routine(oven)
-    model.update_job("Clean the oven", routine="always")
-    assert model.describe_job(oven)["routine"]
-    fortnightly = model.add_job("Shower", 14)
-    assert model.is_routine(fortnightly)  # every fortnight or more often
-    model.update_job("Shower", routine="never")
-    assert not model.is_routine(fortnightly)
+    assert oven["action"] == "Clean" and oven["object"] == "Oven"
+    daily = model.add_job("Feed the cat", 1)
+    assert not model.is_routine(daily)  # how often doesn't matter: only the label does
+    model.routine_check = lambda job_id: job_id == oven["id"]
+    assert model.describe_job(oven)["routine"] and not model.describe_job(daily)["routine"]
     model.update_job("Clean the oven", action="", object=None)
     assert oven["action"] is None and oven["object"] is None
     with pytest.raises(m.HouseholdError, match="must be one of"):
-        model.update_job("Shower", action="Polish")
-    with pytest.raises(m.HouseholdError, match="auto, always or never"):
-        model.update_job("Shower", routine="sometimes")
+        model.update_job("Clean the oven", action="Polish")

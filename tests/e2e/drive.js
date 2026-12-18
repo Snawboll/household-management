@@ -295,6 +295,12 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await shot("6c-todo");
   await click("[data-action=todo-only]");
   if (!(await shown("Clear the gutters"))) throw new Error("To do didn't turn off");
+  // BR-UI-15: label chips filter in one tap, and a second tap shows everything again.
+  await card.locator('.lfilter [data-label="weekly"]').click();
+  if (!(await shown("Wipe out the fridge")) || (await shown("Change the sheets"))) throw new Error("label chip filter wrong");
+  await shot("6d-label-chip");
+  await card.locator('.lfilter [data-label="weekly"]').click();
+  if (!(await shown("Change the sheets"))) throw new Error("label chip didn't clear");
   await card.locator("select[data-key=label]").selectOption({ label: "Weekly" });
   if (!(await shown("Wipe out the fridge")) || (await shown("Change the sheets"))) throw new Error("label filter wrong");
   await card.locator("select[data-key=owner]").selectOption("__none");
@@ -315,14 +321,14 @@ const [base, token, out, cardJs] = process.argv.slice(2);
 
   // Labels are set and changed in the editor (BR-LABEL-05).
   await openEdit("Change the sheets");
-  if (await card.locator("#f-labels .lpick.on").count()) throw new Error("sheets has no labels yet");
+  if ((await card.locator("#f-labels .lpick.on").count()) !== 1) throw new Error("sheets has only the Routine label yet");
   await click('#f-labels .lpick[data-label="weekly"]');
-  if ((await card.locator("#f-labels .lpick.on").count()) !== 1) throw new Error("label didn't toggle on");
+  if ((await card.locator("#f-labels .lpick.on").count()) !== 2) throw new Error("label didn't toggle on");
   await card.locator("#f-newlabel").fill("Cleaner");
   await shot("4e-label-picker");
   await save("labels");
   await row("Change the sheets").locator(".main .name").click();
-  await expect(/Labels[\s\S]*Cleaner[\s\S]*Weekly/, "labels saved and shown");
+  await expect(/Labels[\s\S]*Cleaner[\s\S]*Routine[\s\S]*Weekly/, "labels saved and shown");
   await click("#dlg [data-action=close]");
   await openEdit("Wipe out the fridge");
   await click('#f-labels .lpick.on[data-label="weekly"]'); // take it off

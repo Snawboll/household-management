@@ -24,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.17.1";
+const VERSION = "0.18.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -229,6 +229,7 @@ const STYLE = `
   .rt .act-w { display: block; font-size: .7em; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--primary-color); line-height: 1.3; }
   .sublane { display: flex; align-items: center; gap: 4px; margin: 8px 0 4px; font-size: .8em; font-weight: 700; letter-spacing: .04em; color: var(--secondary-text-color); }
   .sublane ha-icon { --mdc-icon-size: 16px; }
+  label .hint { font-weight: 400; color: var(--secondary-text-color); }
   .sublane.jobs { border-top: 1px solid var(--divider-color); padding-top: 10px; margin-top: 4px; }
   /* Routines are lighter, outlined tiles; other jobs keep the filled tile. */
   .strip.routines .rt { background: transparent; border-top: 1px solid var(--divider-color); border-right: 1px solid var(--divider-color); border-bottom: 1px solid var(--divider-color); padding-top: 6px; padding-bottom: 6px; }
@@ -256,6 +257,7 @@ const STYLE = `
   .st.cur .nm { font-weight: 600; }
   .st .when { margin-left: auto; font-size: .8em; color: var(--secondary-text-color); }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips.lfilter { flex-basis: 100%; }
   .lchip.lpick { cursor: pointer; opacity: .55; border: 1px dashed currentColor; }
   .lchip.lpick.on { opacity: 1; border-style: solid; }
   #f-labels { margin-bottom: 8px; }
@@ -563,6 +565,11 @@ class HouseholdManagementCard extends HTMLElement {
     html += `<button class="btn small ${this._todoOnly ? "primary" : ""}" data-action="todo-only" aria-pressed="${this._todoOnly}" title="Hide other jobs until they're due or raised">${this._todoOnly ? "✓ " : ""}To-do jobs only</button>`;
     html += `<button class="btn small" data-action="names-mode" title="How actions show on the tiles: tap to switch">${esc(mode[1])}</button>`;
     html += `<button class="btn small" data-action="collapse-all">Collapse all</button>`;
+    // BR-UI-15: the labels on any job, one tap to show only that label's jobs (tap again for all).
+    if ((d.labels || []).length) {
+      html += `<div class="chips lfilter" role="group" aria-label="Show only a label">${d.labels.map((l) =>
+        this._labelChip(l.label_id, f.label === l.label_id).replace('<button type="button" class="lchip', '<button type="button" data-action="label-filter" class="lchip')).join("")}</div>`;
+    }
     if (!this._showFilter) return html + `</div>`;
     // The selects sit in their own box, kept across redraws (see _render): replacing a
     // select while Android's picker is still on screen jumps the picker to the top of the page.
@@ -619,7 +626,7 @@ class HouseholdManagementCard extends HTMLElement {
         html += `<div class="fresh"><span>${d.fresh_start_count} jobs you haven't done yet are all due now.</span>
           <button class="btn primary" data-action="fresh-start" title="Spread them across their first interval, on the quietest days">Spread them out</button></div>`;
       }
-      // BR-UI-10: three lanes: routines (weekly or more often) as a tick strip,
+      // BR-UI-10/15: three lanes: routines (jobs labelled Routine) as a tick strip,
       // then the regular jobs, then staged projects.
       const allRoutines = jobs.filter((j) => j.routine);
       const routines = this._routinesDue ? allRoutines.filter((j) => todo(j) || doneToday(j)) : allRoutines;
@@ -974,6 +981,10 @@ class HouseholdManagementCard extends HTMLElement {
         }
         return this._render();
       }
+      case "label-filter":
+        this._filter = { ...this._filter, label: this._filter.label === el.dataset.label ? undefined : el.dataset.label };
+        this._saveFilter();
+        return this._render();
       case "todo-only": {
         this._todoOnly = !this._todoOnly;
         try {
@@ -1223,8 +1234,11 @@ class HouseholdManagementCard extends HTMLElement {
 
   _labelOptions(job) {
     // Every label in HA (by name), with the job's own first in case HA no longer lists one.
-    const all = (this._data.all_labels || this._data.labels || []).map((l) => l.label_id);
-    return [...new Set([...(job?.labels || []), ...all])];
+    const known = this._data.all_labels || this._data.labels || [];
+    const all = known.map((l) => l.label_id);
+    // BR-UI-15: the Routine label is always offered; picking it makes the label if HA has none.
+    const routine = known.find((l) => (l.name || "").toLowerCase() === "routine")?.label_id || "Routine";
+    return [...new Set([...(job?.labels || []), routine, ...all])];
   }
 
   _detailActions(job) {
@@ -1394,9 +1408,6 @@ class HouseholdManagementCard extends HTMLElement {
         <div><label for="f-lead">Heads-up days</label><input id="f-lead" type="number" min="0" max="60" inputmode="numeric" placeholder="Off" value="${esc(job?.lead_days ?? "")}"></div>
       </div>
       ${job ? "" : `<label class="check" id="f-raised-wrap"${kind === "adhoc" ? "" : " hidden"}><input type="checkbox" id="f-raised" checked> Needs doing now</label>`}
-      <label for="f-routine">Routine</label>
-      <select id="f-routine">${[["auto", "Auto: every fortnight or more often"], ["always", "Always a routine"], ["never", "Never a routine"]]
-        .map(([v, l]) => `<option value="${v}" ${(job?.routine_mode || "auto") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
       <label for="f-est">Estimate (minutes)</label>
       <input id="f-est" type="number" min="1" max="1440" inputmode="numeric" placeholder="Optional, e.g. 20" value="${esc(job?.estimate_minutes ?? "")}">
       ${job?.measured_minutes ? `<button type="button" class="linkbtn" data-action="use-measured" data-minutes="${job.measured_minutes}">Use measured time (${esc(durText(job.measured_minutes))})</button>` : ""}
@@ -1408,7 +1419,7 @@ class HouseholdManagementCard extends HTMLElement {
       <input id="f-mat" maxlength="600" placeholder="Optional, e.g. Bin bags, Spray" value="${esc((job?.materials || []).join(", "))}">
       <label for="f-stages">Stages (one per line, in order; end one with +1d or +8h if it has to wait after the one before)</label>
       <textarea id="f-stages" placeholder="Optional, e.g.&#10;Fill&#10;Put on&#10;Empty +8h">${esc(stageLines(job).join("\n"))}</textarea>
-      <label>Labels</label>
+      <label>Labels <span class="hint">(Routine makes it a routine)</span></label>
       <div class="chips" id="f-labels" role="group" aria-label="Labels">${this._labelOptions(job).map((l) => this._labelChip(l, (job?.labels || []).includes(l))).join("")}</div>
       <input id="f-newlabel" maxlength="100" placeholder="Add a new label, e.g. Cleaner" aria-label="New label">
       <label for="f-note">Notes</label>
@@ -1474,7 +1485,6 @@ class HouseholdManagementCard extends HTMLElement {
     const often = kind === "recurring" ? { every_days: every, lead_days: lead } : {};
     const action = $("f-action").value || null;
     const object = $("f-object").value.trim() || null;
-    const routine = $("f-routine").value;
     const old = id ? this._data.jobs.find((j) => j.id === id) : null;
     // Only send stages when they changed: a new list starts again at the first stage.
     const stagesChanged = !old || stageLines(old).join("\n") !== stages.join("\n");
@@ -1487,13 +1497,13 @@ class HouseholdManagementCard extends HTMLElement {
     const r = id
       ? await this._call("update_job", {
           job: id, name, kind, ...often, estimate_minutes: est, room: room || null, owner: owner || null, note, materials,
-          ...(stagesChanged ? { stages } : {}), ...(labelsChanged ? { labels } : {}), action, object, routine,
+          ...(stagesChanged ? { stages } : {}), ...(labelsChanged ? { labels } : {}), action, object,
         })
       : await this._call("add_job", {
           name, kind, ...often, ...(kind === "adhoc" ? { raised: $("f-raised").checked } : {}),
           ...(est !== null ? { estimate_minutes: est } : {}), ...(room ? { room } : {}), ...(owner ? { owner } : {}), ...(note.trim() ? { note } : {}),
           ...(materials.length ? { materials } : {}), ...(stages.length ? { stages } : {}), ...(labels.length ? { labels } : {}),
-          ...(action ? { action } : {}), ...(object ? { object } : {}), ...(routine !== "auto" ? { routine } : {}),
+          ...(action ? { action } : {}), ...(object ? { object } : {}),
         });
     if (r) {
       if (sheet.hidden) this._closeSheet(); // unless another sheet was opened meanwhile

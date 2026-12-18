@@ -58,6 +58,8 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
             **({"labels": ["Weekly"], "materials": ["Spray", "Cloth"],
                 "note": "Top shelf first.\nThrow out anything past its date."} if name == "Wipe out the fridge" else {}),
             **({"action": "Clean", "object": "gutters"} if name == "Clear the gutters" else {}),
+            # BR-UI-15: a routine is a job with the Routine label.
+            **({"labels": ["Routine"]} if name in ("Change the sheets", "Feed the cat", "Clean the shower screen") else {}),
         }, blocking=True)
     await hass.async_block_till_done()
     labels = lr.async_get(hass)
@@ -80,7 +82,7 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
 
     # What the card did, checked in HA.
     assert hass.states.get("sensor.change_the_sheets").state == "done"
-    assert sorted(hass.states.get("sensor.change_the_sheets").attributes["labels"]) == ["cleaner", "weekly"]  # BR-LABEL-05
+    assert sorted(hass.states.get("sensor.change_the_sheets").attributes["labels"]) == ["cleaner", "routine", "weekly"]  # BR-LABEL-05
     assert hass.states.get("sensor.wipe_out_the_fridge").attributes["labels"] == []
     vac = hass.states.get("sensor.vacuum_the_couch")
     assert vac is not None and vac.attributes["room"] == "Lounge" and vac.attributes["every_days"] == 14

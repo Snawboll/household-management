@@ -53,8 +53,8 @@ MAX_SNOOZE_DAYS, DEFAULT_SNOOZE_DAYS = 30, 3  # BR-SKIP-03
 # BR-DUE-07: a job is overdue (red) only once it's late by a quarter of its interval,
 # and at least 2 days: weekly after 2 days, monthly after 8, yearly after 92.
 OVERDUE_SHARE, OVERDUE_MIN_DAYS = 0.25, 2
-ROUTINE_MAX_DAYS = 14  # BR-UI-10: recurring every fortnight or more often is a routine
-ROUTINE_MODES = ("auto", "always", "never")  # BR-UI-12: a job's own say
+ROUTINE_LABEL = "Routine"  # BR-UI-15: a job with this label is a routine, nothing else
+SPREAD_SPLIT_DAYS = 14  # BR-JOB-02: new jobs spread among others repeating as often (or not)
 # BR-JOB-10: the action a job is, shown as an icon or a word beside its object.
 ACTIONS = ("Clean", "Wipe", "Dust", "Vacuum", "Mop", "Sweep", "Scrub", "Wash", "Change", "Empty", "Take out",
            "Tidy", "Sort", "Clear", "Organise", "Check", "Test", "Review", "Replace", "Restock", "Water",
@@ -164,7 +164,6 @@ JOB_DEFAULTS: dict[str, Any] = {
     # it's a routine (BR-UI-12). Older versions ignore them.
     "action": None,
     "object": None,
-    "routine_mode": "auto",
 }
 
 
@@ -296,6 +295,7 @@ class HouseholdModel:
         self._now = now
         self._today = today
         self._fire = fire or (lambda _e, _d: None)
+        self.routine_check: Callable[[str], bool] | None = None
 
     def _ts(self) -> str:
         return self._now().isoformat()
@@ -437,7 +437,6 @@ class HouseholdModel:
         stages: list[str] | None = None,
         action: str | None = None,
         object: str | None = None,  # noqa: A002 - the job's object, as the user calls it
-        routine: str | None = None,
     ) -> dict[str, Any]:
         """BR-JOB-01: a named job, optionally in a room and owned. A recurring job repeats
         every N days; an ad hoc one has no interval and starts raised unless told not to
@@ -483,7 +482,6 @@ class HouseholdModel:
         }
         job["stages"], job["stage_waits"] = self._stages(stages)
         job["action"], job["object"] = self._action(action), self._object(object)
-        job["routine_mode"] = self._routine_mode(routine)
         if kind == RECURRING and not last_done:  # BR-JOB-02: a fresh start
             job["due_override"] = self._quiet_day(job).isoformat()
         self.jobs.append(job)
@@ -491,14 +489,14 @@ class HouseholdModel:
 
     # ------------------------------------------------------- fresh start
 
+    def is_routine(self, job: dict[str, Any]) -> bool:
+        """BR-UI-15: a routine is a job with the Routine label. Labels live in HA, so
+        the integration hands the model a check; without one nothing is a routine."""
+        return bool(self.routine_check and self.routine_check(job["id"]))
+
     @staticmethod
-    def is_routine(job: dict[str, Any]) -> bool:
-        """BR-UI-10/12: recurring every fortnight or more often, unless the job says
-        always or never."""
-        mode = job.get("routine_mode") or "auto"
-        if mode != "auto":
-            return mode == "always"
-        return job.get("kind") == RECURRING and (job.get("every_days") or 0) <= ROUTINE_MAX_DAYS
+    def _frequent(job: dict[str, Any]) -> bool:
+        return (job.get("every_days") or 0) <= SPREAD_SPLIT_DAYS
 
     @staticmethod
     def _action(value: Any) -> str | None:
@@ -518,23 +516,16 @@ class HouseholdModel:
             raise HouseholdError(f"Keep the object to {MAX_OBJECT} characters")
         return (text[:1].upper() + text[1:]) or None
 
-    @staticmethod
-    def _routine_mode(value: Any) -> str:
-        mode = norm(value) if value is not None and clean(value) else "auto"
-        if mode not in ROUTINE_MODES:
-            raise HouseholdError("Routine must be auto, always or never")
-        return mode
-
     def _quiet_day(self, job: dict[str, Any], planned: dict[date, int] | None = None,
                    skip: set[str] | None = None) -> date:
         """BR-JOB-02: the first due date of a job never done: the day within its first
-        interval (from today) with the fewest other jobs of its kind (routine or not)
-        due, the earliest of those. A daily job is due today."""
+        interval (from today) with the fewest other jobs of its kind (every fortnight or
+        more often, or less often) due, the earliest of those. A daily job is due today."""
         today = self._today()
         window = [today + timedelta(days=i) for i in range(job["every_days"])]
         load = dict.fromkeys(window, 0)
         for other in self.jobs:
-            if other is job or other["id"] in (skip or ()) or other.get("kind") != RECURRING or self.is_routine(other) != self.is_routine(job):
+            if other is job or other["id"] in (skip or ()) or other.get("kind") != RECURRING or self._frequent(other) != self._frequent(job):
                 continue
             nxt = max(self.next_due(other), today)
             if nxt in load:
@@ -623,8 +614,6 @@ class HouseholdModel:
             new["action"] = self._action(changes["action"])
         if "object" in changes:
             new["object"] = self._object(changes["object"])
-        if "routine" in changes:
-            new["routine_mode"] = self._routine_mode(changes["routine"])
         job.update(new)
         return job
 

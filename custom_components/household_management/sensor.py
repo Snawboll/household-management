@@ -76,7 +76,6 @@ class JobSensor(JobEntity, SensorEntity):
             "routine": d["routine"],
             "action": job.get("action"),
             "object": job.get("object"),
-            "routine_mode": job.get("routine_mode") or "auto",
             "stage_held": d["stage_held"],
             "stage_hold_reason": d["stage_hold_reason"],
             "stage_hold_until": d["stage_hold_until"],

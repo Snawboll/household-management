@@ -76,11 +76,6 @@ add_job:
       example: "Oven"
       selector:
         text:
-    routine:
-      example: "auto"
-      selector:
-        select:
-          options: [auto, always, never]
 update_job:
   fields:
     job:
@@ -154,11 +149,6 @@ update_job:
       example: "Oven"
       selector:
         text:
-    routine:
-      example: "auto"
-      selector:
-        select:
-          options: [auto, always, never]
 remove_job:
   fields:
     job:

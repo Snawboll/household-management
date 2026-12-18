@@ -648,6 +648,19 @@ async def test_fresh_start_action(hass, sydney, entry):  # BR-JOB-02
     assert attrs["overdue"] is False and attrs["routine"] is False
 
 
+async def test_routine_is_a_label(hass, sydney, entry):  # BR-UI-15
+    await call(hass, "add_job", name="Clean the oven", every_days=90)
+    await call(hass, "add_job", name="Feed the cat", every_days=1)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.feed_the_cat").attributes["routine"] is False  # however often
+    await call(hass, "update_job", job="Clean the oven", labels=["Routine"])
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.clean_the_oven").attributes["routine"] is True
+    await call(hass, "update_job", job="Clean the oven", labels=[])
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.clean_the_oven").attributes["routine"] is False
+
+
 async def test_timer_actions(hass, sydney, entry, people):  # BR-TIME, AT-14
     """Start, stop and cancel through actions; the timer is stored, so it survives a reload."""
     await call(hass, "add_job", name="Oven", every_days=90)
