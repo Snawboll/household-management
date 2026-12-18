@@ -280,6 +280,21 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await expect(/No jobs match the filter/, "nothing matches");
   await click("[data-action=filter-clear]");
   if (!(await shown("Change the sheets"))) throw new Error("clear didn't show everything again");
+  // BR-UI-14: search by name, action, object, room, owner or label, without losing focus.
+  await card.locator("#q").pressSequentially("loun");
+  await card.locator("#q").pressSequentially("ge");
+  if (!(await card.evaluate((el) => el.shadowRoot.activeElement?.id === "q"))) throw new Error("search box lost focus while typing");
+  if (!(await shown("Vacuum the couch")) || (await shown("Change the sheets"))) throw new Error("search by room wrong");
+  await shot("6b-search");
+  await card.locator("#q").fill("gutters clean");
+  if (!(await shown("Clear the gutters"))) throw new Error("search by object and action missed the job");
+  await card.locator("#q").fill("");
+  // To do: other jobs only when due, raised or started; routines follow their own button.
+  await click("[data-action=todo-only]");
+  if (await shown("Clear the gutters")) throw new Error("To do showed a job that isn't due");
+  await shot("6c-todo");
+  await click("[data-action=todo-only]");
+  if (!(await shown("Clear the gutters"))) throw new Error("To do didn't turn off");
   await card.locator("select[data-key=label]").selectOption({ label: "Weekly" });
   if (!(await shown("Wipe out the fridge")) || (await shown("Change the sheets"))) throw new Error("label filter wrong");
   await card.locator("select[data-key=owner]").selectOption("__none");

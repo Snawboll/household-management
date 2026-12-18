@@ -24,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.16.2";
+const VERSION = "0.17.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -35,6 +35,7 @@ const VIEW_KEY = "household-management-card:view"; // "rooms" (default) or "due"
 // object) or "full" (the job's full name).
 const NAMES_KEY = "household-management-card:names";
 const ROUTINES_KEY = "household-management-card:routines";
+const TODO_KEY = "household-management-card:todo";
 const NAME_MODES = [["icon", "Icons"], ["word", "Words"], ["full", "Full names"]];
 // BR-JOB-10: each action's icon (Material Design Icons, as HA has them) and an emoji
 // for outside HA.
@@ -134,6 +135,8 @@ const STYLE = `
   .btn.danger { color: var(--error-color, #db4437); }
   .btn.small { min-height: 36px; padding: 0 12px; font-size: .9em; }
   .body { padding: 0 8px 12px; }
+  .search { padding: 4px 16px 4px; }
+  .search input { width: 100%; box-sizing: border-box; min-height: 40px; }
   .ghead { display: flex; align-items: center; gap: 8px; padding: 12px 8px 6px; font-weight: 600; color: var(--secondary-text-color); font-size: .85em; text-transform: uppercase; letter-spacing: .03em; }
   .ghead .count { margin-left: auto; font-weight: 400; text-transform: none; }
   .ghead.click { cursor: pointer; user-select: none; border-radius: 8px; }
@@ -316,6 +319,12 @@ class HouseholdManagementCard extends HTMLElement {
     } catch (_e) {
       this._routinesDue = true;
     }
+    try {
+      this._todoOnly = localStorage.getItem(TODO_KEY) === "on";
+    } catch (_e) {
+      this._todoOnly = false;
+    }
+    this._text = "";
   }
 
   static getStubConfig() {
@@ -401,6 +410,7 @@ class HouseholdManagementCard extends HTMLElement {
         <div class="top"><div class="title" id="title">Jobs</div>
           <button class="btn small" id="new-session" data-action="new-session" hidden>＋ Session</button>
           <button class="btn small" id="new-job" data-action="new-job">＋ Job</button></div>
+        <div class="search" id="search" hidden><input type="search" id="q" placeholder="Search jobs" aria-label="Search jobs" autocomplete="off" enterkeyhint="search"></div>
         <div class="body" id="body"><div class="empty">Loading…</div></div>
       </ha-card>
       <div class="sheet" id="sheet" hidden><div class="dlg" id="dlg"></div></div>
@@ -423,6 +433,11 @@ class HouseholdManagementCard extends HTMLElement {
     });
     root.getElementById("sheet").addEventListener("click", (e) => {
       if (e.target.id === "sheet") this._closeSheet();
+    });
+    // BR-UI-14: the search box sits outside the redrawn body, so typing never loses focus.
+    root.getElementById("q").addEventListener("input", (e) => {
+      this._text = e.target.value;
+      this._render();
     });
     this._subscribe();
   }
@@ -513,6 +528,17 @@ class HouseholdManagementCard extends HTMLElement {
     if (f.status && !statusMatch[f.status]?.(j)) return false;
     if (f.kind && j.kind !== f.kind) return false;
     if (f.label && !(j.labels || []).includes(f.label)) return false;
+    // BR-UI-14: every word typed must appear in the name, action, object, room, owner or a label.
+    const words = this._text.toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length) {
+      const d = this._data;
+      const hay = [j.name, j.action, j.object,
+        d.areas.find((a) => a.area_id === j.area_id)?.name,
+        j.owner ? this._person(j.owner)?.name : "",
+        ...(j.labels || []).map((id) => (d.labels || []).find((l) => l.label_id === id)?.name)]
+        .filter(Boolean).join(" ").toLowerCase();
+      if (!words.every((w) => hay.includes(w))) return false;
+    }
     return true;
   }
 
@@ -529,6 +555,8 @@ class HouseholdManagementCard extends HTMLElement {
     const mode = NAME_MODES.find(([m]) => m === this._names) || NAME_MODES[0];
     // BR-UI-13: routines show only when due (and once ticked today), unless turned off.
     html += `<button class="btn small ${this._routinesDue ? "primary" : ""}" data-action="routines-due" aria-pressed="${this._routinesDue}" title="Routines: show only the ones due, or all of them" style="margin-left:auto">Routines: ${this._routinesDue ? "due" : "all"}</button>`;
+    // BR-UI-14: To do narrows the other jobs to what needs doing: due, in progress, raised.
+    html += `<button class="btn small ${this._todoOnly ? "primary" : ""}" data-action="todo-only" aria-pressed="${this._todoOnly}" title="Other jobs: show only the ones to do">To do</button>`;
     html += `<button class="btn small" data-action="names-mode" title="How actions show on the tiles: tap to switch">${esc(mode[1])}</button>`;
     html += `<button class="btn small" data-action="collapse-all">Collapse all</button>`;
     if (!this._showFilter) return html + `</div>`;
@@ -570,6 +598,7 @@ class HouseholdManagementCard extends HTMLElement {
     if (sessions) html += this._sessionsBlock(show);
     const mine = regular ? this._data.jobs.filter((j) => this._mine(j)) : [];
     const jobs = regular ? this._jobs() : [];
+    this.shadowRoot.getElementById("search").hidden = !mine.length;
     if (!regular) {
       // sessions only
     } else if (!mine.length) {
@@ -590,10 +619,11 @@ class HouseholdManagementCard extends HTMLElement {
       // then the regular jobs, then staged projects.
       const allRoutines = jobs.filter((j) => j.routine);
       const routines = this._routinesDue ? allRoutines.filter((j) => todo(j) || doneToday(j)) : allRoutines;
-      const projects = jobs.filter((j) => !j.routine && j.stage_count);
-      const rest = jobs.filter((j) => !j.routine && !j.stage_count);
+      const others = jobs.filter((j) => !j.routine && (!this._todoOnly || todo(j)));
+      const projects = others.filter((j) => j.stage_count);
+      const rest = others.filter((j) => !j.stage_count);
       if (!jobs.length) html += `<div class="empty">No jobs match the filter.</div>`;
-      else if (!routines.length && !rest.length && !projects.length) html += `<div class="empty">No routines due. Nice.</div>`;
+      else if (!routines.length && !rest.length && !projects.length) html += `<div class="empty">Nothing to do here. Nice.</div>`;
       // BR-UI-12: by room, each room's routines are a row at the top of its section;
       // by due date, they're one strip at the top.
       if (this._view === "due") {
@@ -935,6 +965,15 @@ class HouseholdManagementCard extends HTMLElement {
         this._routinesDue = !this._routinesDue;
         try {
           localStorage.setItem(ROUTINES_KEY, this._routinesDue ? "due" : "all");
+        } catch (_e) {
+          // storage blocked: it lasts until the page reloads
+        }
+        return this._render();
+      }
+      case "todo-only": {
+        this._todoOnly = !this._todoOnly;
+        try {
+          localStorage.setItem(TODO_KEY, this._todoOnly ? "on" : "off");
         } catch (_e) {
           // storage blocked: it lasts until the page reloads
         }
