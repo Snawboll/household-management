@@ -24,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.16.0";
+const VERSION = "0.16.1";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -34,6 +34,7 @@ const VIEW_KEY = "household-management-card:view"; // "rooms" (default) or "due"
 // "icon" (the action's icon, then the object), "word" (the action small above the
 // object) or "full" (the job's full name).
 const NAMES_KEY = "household-management-card:names";
+const ROUTINES_KEY = "household-management-card:routines";
 const NAME_MODES = [["icon", "Icons"], ["word", "Words"], ["full", "Full names"]];
 // BR-JOB-10: each action's icon (Material Design Icons, as HA has them) and an emoji
 // for outside HA.
@@ -310,6 +311,11 @@ class HouseholdManagementCard extends HTMLElement {
     } catch (_e) {
       this._names = "icon";
     }
+    try {
+      this._routinesDue = localStorage.getItem(ROUTINES_KEY) !== "all";
+    } catch (_e) {
+      this._routinesDue = true;
+    }
   }
 
   static getStubConfig() {
@@ -521,7 +527,9 @@ class HouseholdManagementCard extends HTMLElement {
     if (n) html += `<button class="btn small" data-action="filter-clear">Clear</button>`;
     // BR-UI-12: try the action as an icon, a word, or the full name.
     const mode = NAME_MODES.find(([m]) => m === this._names) || NAME_MODES[0];
-    html += `<button class="btn small" data-action="names-mode" title="How actions show on the tiles: tap to switch" style="margin-left:auto">${esc(mode[1])}</button>`;
+    // BR-UI-13: routines show only when due (and once ticked today), unless turned off.
+    html += `<button class="btn small ${this._routinesDue ? "primary" : ""}" data-action="routines-due" aria-pressed="${this._routinesDue}" title="Routines: show only the ones due, or all of them" style="margin-left:auto">Routines: ${this._routinesDue ? "due" : "all"}</button>`;
+    html += `<button class="btn small" data-action="names-mode" title="How actions show on the tiles: tap to switch">${esc(mode[1])}</button>`;
     html += `<button class="btn small" data-action="collapse-all">Collapse all</button>`;
     if (!this._showFilter) return html + `</div>`;
     if (!this._owner()) html += sel("owner", "Person", [...d.people.map((p) => [p.entity_id, p.name]), [NONE, "Nobody"]]);
@@ -570,10 +578,12 @@ class HouseholdManagementCard extends HTMLElement {
       }
       // BR-UI-10: three lanes: routines (weekly or more often) as a tick strip,
       // then the regular jobs, then staged projects.
-      const routines = jobs.filter((j) => j.routine);
+      const allRoutines = jobs.filter((j) => j.routine);
+      const routines = this._routinesDue ? allRoutines.filter((j) => todo(j) || doneToday(j)) : allRoutines;
       const projects = jobs.filter((j) => !j.routine && j.stage_count);
       const rest = jobs.filter((j) => !j.routine && !j.stage_count);
       if (!jobs.length) html += `<div class="empty">No jobs match the filter.</div>`;
+      else if (!routines.length && !rest.length && !projects.length) html += `<div class="empty">No routines due. Nice.</div>`;
       // BR-UI-12: by room, each room's routines are a row at the top of its section;
       // by due date, they're one strip at the top.
       if (this._view === "due") {
@@ -897,6 +907,15 @@ class HouseholdManagementCard extends HTMLElement {
       case "toggle-all":
         this._showAll = !this._showAll;
         return this._render();
+      case "routines-due": {
+        this._routinesDue = !this._routinesDue;
+        try {
+          localStorage.setItem(ROUTINES_KEY, this._routinesDue ? "due" : "all");
+        } catch (_e) {
+          // storage blocked: it lasts until the page reloads
+        }
+        return this._render();
+      }
       case "names-mode": {
         const i = NAME_MODES.findIndex(([m]) => m === this._names);
         this._names = NAME_MODES[(i + 1) % NAME_MODES.length][0];

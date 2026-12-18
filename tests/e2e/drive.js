@@ -68,6 +68,14 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   // Jobs are grouped by room by default, in area name order, "No room" last (BR-JOB-05).
   await expect(/By room/, "loaded");
   await expect(/No room/, "no-room group");
+  // BR-UI-13: routines show only when due by default; the shower screen isn't due yet.
+  await expect(/Routines: due/, "routines filter on by default");
+  if (await row("Clean the shower screen").count()) throw new Error("a routine that isn't due shows with the filter on");
+  if (!(await row("Feed the cat").count())) throw new Error("a due routine is hidden");
+  await shot("1f-routines-due");
+  await click("[data-action=routines-due]");
+  await expect(/Routines: all/, "routines filter off");
+  if (!(await row("Clean the shower screen").count())) throw new Error("routines filter didn't turn off");
   const heads = await card.evaluate((el) => [...el.shadowRoot.querySelectorAll("#body .ghead")].map((h) => h.querySelector(".chev-s").nextSibling.textContent.trim()));
   if (heads.slice(0, 4).join("|") !== "Bathroom|Kitchen|Main bedroom|No room") throw new Error("room groups out of order: " + heads.join("|"));
   const injected = await card.evaluate((el) => !!el.shadowRoot.querySelector("#body b"));
