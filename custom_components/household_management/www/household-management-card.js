@@ -24,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.16.1";
+const VERSION = "0.16.2";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -532,12 +532,22 @@ class HouseholdManagementCard extends HTMLElement {
     html += `<button class="btn small" data-action="names-mode" title="How actions show on the tiles: tap to switch">${esc(mode[1])}</button>`;
     html += `<button class="btn small" data-action="collapse-all">Collapse all</button>`;
     if (!this._showFilter) return html + `</div>`;
-    if (!this._owner()) html += sel("owner", "Person", [...d.people.map((p) => [p.entity_id, p.name]), [NONE, "Nobody"]]);
-    html += sel("room", "Room", [...d.areas.map((a) => [a.area_id, a.name]), [NONE, "No room"]]);
-    html += sel("status", "Status", STATUS_FILTER);
-    html += sel("kind", "Kind", Object.entries(KIND_LABEL));
-    if ((d.labels || []).length) html += sel("label", "Label", d.labels.map((l) => [l.label_id, l.name]));
-    return html + `</div>`;
+    // The selects sit in their own box, kept across redraws (see _render): replacing a
+    // select while Android's picker is still on screen jumps the picker to the top of the page.
+    const plain = (key, label, options) => key + label + options.map(([v, l]) => v + "\u0000" + l).join("\u0001");
+    const parts = [];
+    const add = (key, label, options) => {
+      parts.push(plain(key, label, options));
+      return sel(key, label, options);
+    };
+    html += `<span class="fsel" style="display:contents">`;
+    if (!this._owner()) html += add("owner", "Person", [...d.people.map((p) => [p.entity_id, p.name]), [NONE, "Nobody"]]);
+    html += add("room", "Room", [...d.areas.map((a) => [a.area_id, a.name]), [NONE, "No room"]]);
+    html += add("status", "Status", STATUS_FILTER);
+    html += add("kind", "Kind", Object.entries(KIND_LABEL));
+    if ((d.labels || []).length) html += add("label", "Label", d.labels.map((l) => [l.label_id, l.name]));
+    this._selShape = parts.join("\u0002");
+    return html + `</span></div>`;
   }
 
   _title(show) {
@@ -605,7 +615,21 @@ class HouseholdManagementCard extends HTMLElement {
     const typing = body.querySelector("#task-name");
     const draft = typing?.value || "";
     const focused = this.shadowRoot.activeElement?.id === "task-name";
+    // Keep the filter selects across the redraw when they offer the same choices, so an
+    // open or closing picker never loses the element it's drawn against.
+    const oldSel = body.querySelector(".fsel");
+    const keep = oldSel && this._shownShape === this._selShape && html.includes('<span class="fsel"');
     body.innerHTML = html;
+    if (keep) {
+      const fresh = body.querySelector(".fsel");
+      fresh.replaceWith(oldSel);
+      for (const s of oldSel.querySelectorAll("select")) {
+        const want = this._filter[s.dataset.key] || "";
+        if (s.value !== want) s.value = want;
+        s.classList.toggle("set", !!want);
+      }
+    }
+    this._shownShape = html.includes('<span class="fsel"') ? this._selShape : null;
     // The Collapse all button reads Expand all once every section shown is folded.
     const heads = [...body.querySelectorAll(".ghead[data-action=collapse]")];
     const all = body.querySelector("[data-action=collapse-all]");

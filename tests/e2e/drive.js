@@ -265,7 +265,11 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   const shown = (name) => row(name).count();
   if (await card.locator("select[data-key=room]").count()) throw new Error("filter fields shown before asked for");
   await click("[data-action=filter-toggle]");
+  await card.evaluate((el) => { el._roomSel = el.shadowRoot.querySelector("select[data-key=room]"); });
   await card.locator("select[data-key=room]").selectOption({ label: "Lounge" });
+  // The select picked from stays the same element, so Android's picker has nothing to jump from.
+  if (!(await card.evaluate((el) => el._roomSel.isConnected && el._roomSel === el.shadowRoot.querySelector("select[data-key=room]") && el._roomSel.classList.contains("set"))))
+    throw new Error("the filter select was replaced on change");
   await expect(/Vacuum the couch/, "lounge job shown");
   if (await shown("Change the sheets")) throw new Error("room filter let another room's job through");
   await card.locator("select[data-key=kind]").selectOption("adhoc");
