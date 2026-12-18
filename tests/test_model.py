@@ -439,7 +439,7 @@ def test_completing_a_job_elsewhere_ticks_it_in_its_session(model):  # BR-SES-04
 
 def test_end_session_logs_and_leaves_the_rest(model, clock, events):  # BR-SES-07/08, AT-10
     model.add_job("Vacuum", 7, estimate_minutes=30)
-    dust = model.add_job("Dust", 14)
+    dust = model.add_job("Dust", 30)  # not a routine: not spread around the vacuuming
     s = model.start_session("Sat", 60, ["Vacuum", "Dust"])
     model.set_session_job("Vacuum", minutes=20, by="person.alex")
     record = model.end_session("sat", by="person.alex")
@@ -863,3 +863,21 @@ def test_overdue_is_in_proportion(model, clock):  # BR-DUE-07
     clock.advance(92 - 14)
     assert model.is_overdue(yearly)
     assert model.describe_job(weekly)["routine"] and not model.describe_job(yearly)["routine"]
+
+
+def test_action_object_and_routine_mode(model):  # BR-JOB-10, BR-UI-12
+    oven = model.add_job("Clean the oven", 90, action="clean", object="oven")
+    assert oven["action"] == "Clean" and oven["object"] == "Oven" and oven["routine_mode"] == "auto"
+    assert not model.is_routine(oven)
+    model.update_job("Clean the oven", routine="always")
+    assert model.describe_job(oven)["routine"]
+    fortnightly = model.add_job("Shower", 14)
+    assert model.is_routine(fortnightly)  # every fortnight or more often
+    model.update_job("Shower", routine="never")
+    assert not model.is_routine(fortnightly)
+    model.update_job("Clean the oven", action="", object=None)
+    assert oven["action"] is None and oven["object"] is None
+    with pytest.raises(m.HouseholdError, match="must be one of"):
+        model.update_job("Shower", action="Polish")
+    with pytest.raises(m.HouseholdError, match="auto, always or never"):
+        model.update_job("Shower", routine="sometimes")

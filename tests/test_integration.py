@@ -260,7 +260,7 @@ async def test_deleting_an_area_moves_its_jobs_to_no_room(hass, entry, rooms):  
 
 async def test_session_entities_actions_and_end(hass, sydney, entry, rooms, people):  # BR-SES-01..08
     await call(hass, "add_job", name="Vacuum", every_days=7, room="Lounge", estimate_minutes=30)
-    await call(hass, "add_job", name="Dust", every_days=14, room="Lounge")
+    await call(hass, "add_job", name="Dust", every_days=30, room="Lounge")
     r = await call(hass, "start_session", response=True, jobs=["Vacuum", "Dust"], available_minutes=60,
                    context=Context(user_id=people.id))
     await hass.async_block_till_done()

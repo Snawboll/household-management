@@ -45,7 +45,8 @@ const [base, token, out, cardJs] = process.argv.slice(2);
     const dlg = await card.evaluate((el) => el.shadowRoot.getElementById("dlg")?.textContent || "");
     throw new Error(`Expected ${re} (${label}). Sheet says: ${dlg.replace(/\s+/g, " ").slice(0, 800)} Card says: …${all.replace(/\s+/g, " ").slice(-800)}`);
   };
-  const row = (name) => card.locator("#body .rt", { hasText: name }); // every job is a tile (BR-UI-11)
+  // Every job is a tile (BR-UI-11), found by its full name whatever it shows (BR-UI-12).
+  const row = (name) => card.locator(`#body .rt[data-job="${name}"]`);
   // A tap on a job shows its details, read-only; Edit opens the editor (BR-UI-06).
   const openEdit = async (name) => {
     await row(name).locator(".main").click();
@@ -68,19 +69,28 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await expect(/By room/, "loaded");
   await expect(/No room/, "no-room group");
   const heads = await card.evaluate((el) => [...el.shadowRoot.querySelectorAll("#body .ghead")].map((h) => h.querySelector(".chev-s").nextSibling.textContent.trim()));
-  if (heads[0] !== "Routines") throw new Error("routines first: " + heads.join("|"));
-  if (heads.slice(1, 5).join("|") !== "Bathroom|Kitchen|Main bedroom|No room") throw new Error("room groups out of order: " + heads.join("|"));
+  if (heads.slice(0, 4).join("|") !== "Bathroom|Kitchen|Main bedroom|No room") throw new Error("room groups out of order: " + heads.join("|"));
   const injected = await card.evaluate((el) => !!el.shadowRoot.querySelector("#body b"));
   if (injected) throw new Error("HTML injection: a job name rendered as markup");
   await shot("1-jobs-by-room");
 
   // Three lanes (BR-UI-10): the daily routine is a chip in the strip, not a row.
   const strip = await card.evaluate((el) => [...el.shadowRoot.querySelectorAll("#body .strip.routines .rt .name")].map((n) => n.textContent.trim()));
-  if (strip.join("|") !== "Feed the cat") throw new Error("routine strip: " + strip.join("|"));
+  // From 0.16.0 every fortnight or more often, inside each room's section (BR-UI-12).
+  if (strip.join("|") !== "Clean the shower screenS|Change the sheetsA|Feed the cat") throw new Error("routine strip: " + strip.join("|"));
   if ((await row("Feed the cat").count()) !== 1) throw new Error("a routine shows twice");
   const catSub = (await card.locator('.rt:has-text("Feed the cat") .sub').textContent()).trim();
   if (catSub !== "Due now") throw new Error(`a day late isn't overdue for a daily job (BR-DUE-07): ${catSub}`);
   await shot("1d-lanes");
+  // Action and object (BR-JOB-10): an icon by default, then a word, then the full name (BR-UI-12).
+  const nameOf = () => row("Clear the gutters").locator(".name").innerHTML();
+  if (!/act-i[\s\S]*Gutters/.test(await nameOf())) throw new Error("no action icon: " + (await nameOf()));
+  await click("[data-action=names-mode]");
+  if (!/act-w">Clean<\/span>Gutters/.test(await nameOf())) throw new Error("no action word: " + (await nameOf()));
+  await shot("1e-action-words");
+  await click("[data-action=names-mode]");
+  if (!/^Clear the gutters/.test(await nameOf())) throw new Error("no full name: " + (await nameOf()));
+  await click("[data-action=names-mode]"); // back to icons
   await card.locator('.rt:has-text("Feed the cat") [data-action=done]').click();
   await expect(/✓ Feed the cat · next/, "ticked from the strip");
 
@@ -194,7 +204,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await click("#dlg [data-action=close]");
   // Labels as chips in their HA colour, materials as a list, notes last (BR-UI-07).
   await row("Wipe out the fridge").locator(".main").click();
-  await expect(/Up to date[\s\S]*Next due[\s\S]*Usually done by[\s\S]*Labels[\s\S]*Weekly[\s\S]*Materials[\s\S]*Spray[\s\S]*Cloth[\s\S]*Notes[\s\S]*Top shelf first/, "fridge details");
+  await expect(/Due in 2 days[\s\S]*Next due[\s\S]*Usually done by[\s\S]*Labels[\s\S]*Weekly[\s\S]*Materials[\s\S]*Spray[\s\S]*Cloth[\s\S]*Notes[\s\S]*Top shelf first/, "fridge details");
   const chip = await card.evaluate((el) => getComputedStyle(el.shadowRoot.querySelector("#dlg .lchip")).color);
   if (chip !== "rgb(126, 87, 194)") throw new Error("label chip not in its colour: " + chip);
   await shot("4d-job-details-labels-notes");
@@ -334,7 +344,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await expect(/Alex's jobs/, "owner title");
   await expect(/Change the sheets/, "Alex's job shown");
   if (/Clean the shower screen/.test(await text())) throw new Error("someone else's job shown");
-  if (/Clear the gutters/.test(await text())) throw new Error("unowned job shown without include_unowned");
+  if (await row("Clear the gutters").count()) throw new Error("unowned job shown without include_unowned");
   await click("[data-action=new-job]");
   if ((await card.locator("#f-owner").inputValue()) !== "person.alex") throw new Error("new job not preset to Alex");
   await card.locator("#f-name").fill("Fix the gate");
@@ -366,7 +376,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await click("[data-action=session-end]");
   await expect(/Tap again to end/, "ending a room session asks first");
   await mount({ owner: "person.alex", include_unowned: true, show: "regular" });
-  await expect(/Clear the gutters/, "unowned included");
+  await row("Clear the gutters").waitFor(); // unowned included
 
   console.log(JSON.stringify({ ok: true, errors }));
   await browser.close();

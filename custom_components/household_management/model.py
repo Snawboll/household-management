@@ -53,7 +53,13 @@ MAX_SNOOZE_DAYS, DEFAULT_SNOOZE_DAYS = 30, 3  # BR-SKIP-03
 # BR-DUE-07: a job is overdue (red) only once it's late by a quarter of its interval,
 # and at least 2 days: weekly after 2 days, monthly after 8, yearly after 92.
 OVERDUE_SHARE, OVERDUE_MIN_DAYS = 0.25, 2
-ROUTINE_MAX_DAYS = 7  # BR-UI-10: recurring every week or more often is a routine
+ROUTINE_MAX_DAYS = 14  # BR-UI-10: recurring every fortnight or more often is a routine
+ROUTINE_MODES = ("auto", "always", "never")  # BR-UI-12: a job's own say
+# BR-JOB-10: the action a job is, shown as an icon or a word beside its object.
+ACTIONS = ("Clean", "Wipe", "Dust", "Vacuum", "Mop", "Sweep", "Scrub", "Wash", "Change", "Empty", "Take out",
+           "Tidy", "Sort", "Clear", "Organise", "Check", "Test", "Review", "Replace", "Restock", "Water",
+           "Weed", "Spray", "Mow")
+MAX_OBJECT = 60
 
 # Job kinds (BR-JOB-01, BR-ADHOC-01)
 RECURRING = "recurring"
@@ -154,6 +160,11 @@ JOB_DEFAULTS: dict[str, Any] = {
     # 0.13.0: {at, reason, until} while the current stage is held, e.g. by an appliance
     # that's still running (BR-STAGE-12). Older versions ignore it.
     "stage_hold": None,
+    # 0.16.0: what's done and to what, for the card's tiles (BR-JOB-10), and whether
+    # it's a routine (BR-UI-12). Older versions ignore them.
+    "action": None,
+    "object": None,
+    "routine_mode": "auto",
 }
 
 
@@ -424,6 +435,9 @@ class HouseholdModel:
         lead_days: int | None = None,
         materials: list[str] | None = None,
         stages: list[str] | None = None,
+        action: str | None = None,
+        object: str | None = None,  # noqa: A002 - the job's object, as the user calls it
+        routine: str | None = None,
     ) -> dict[str, Any]:
         """BR-JOB-01: a named job, optionally in a room and owned. A recurring job repeats
         every N days; an ad hoc one has no interval and starts raised unless told not to
@@ -468,6 +482,8 @@ class HouseholdModel:
             "last_round": None,
         }
         job["stages"], job["stage_waits"] = self._stages(stages)
+        job["action"], job["object"] = self._action(action), self._object(object)
+        job["routine_mode"] = self._routine_mode(routine)
         if kind == RECURRING and not last_done:  # BR-JOB-02: a fresh start
             job["due_override"] = self._quiet_day(job).isoformat()
         self.jobs.append(job)
@@ -477,7 +493,37 @@ class HouseholdModel:
 
     @staticmethod
     def is_routine(job: dict[str, Any]) -> bool:
+        """BR-UI-10/12: recurring every fortnight or more often, unless the job says
+        always or never."""
+        mode = job.get("routine_mode") or "auto"
+        if mode != "auto":
+            return mode == "always"
         return job.get("kind") == RECURRING and (job.get("every_days") or 0) <= ROUTINE_MAX_DAYS
+
+    @staticmethod
+    def _action(value: Any) -> str | None:
+        """BR-JOB-10: one of ACTIONS (any case), or none."""
+        if value is None or not clean(value):
+            return None
+        for action in ACTIONS:
+            if norm(action) == norm(value):
+                return action
+        raise HouseholdError(f"The action must be one of: {', '.join(ACTIONS)}")
+
+    @staticmethod
+    def _object(value: Any) -> str | None:
+        """BR-JOB-10: what the action is done to, the short name on the tile."""
+        text = clean(value) if value is not None else ""
+        if len(text) > MAX_OBJECT:
+            raise HouseholdError(f"Keep the object to {MAX_OBJECT} characters")
+        return (text[:1].upper() + text[1:]) or None
+
+    @staticmethod
+    def _routine_mode(value: Any) -> str:
+        mode = norm(value) if value is not None and clean(value) else "auto"
+        if mode not in ROUTINE_MODES:
+            raise HouseholdError("Routine must be auto, always or never")
+        return mode
 
     def _quiet_day(self, job: dict[str, Any], planned: dict[date, int] | None = None,
                    skip: set[str] | None = None) -> date:
@@ -573,6 +619,12 @@ class HouseholdModel:
                 new[key] = changes[key] or None
         if changes.get("note") is not None:
             new["note"] = clean_note(changes["note"])
+        if "action" in changes:
+            new["action"] = self._action(changes["action"])
+        if "object" in changes:
+            new["object"] = self._object(changes["object"])
+        if "routine" in changes:
+            new["routine_mode"] = self._routine_mode(changes["routine"])
         job.update(new)
         return job
 

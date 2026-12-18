@@ -67,6 +67,20 @@ add_job:
       selector:
         label:
           multiple: true
+    action:
+      example: "Clean"
+      selector:
+        select:
+          options: [Clean, Wipe, Dust, Vacuum, Mop, Sweep, Scrub, Wash, Change, Empty, Take out, Tidy, Sort, Clear, Organise, Check, Test, Review, Replace, Restock, Water, Weed, Spray, Mow]
+    object:
+      example: "Oven"
+      selector:
+        text:
+    routine:
+      example: "auto"
+      selector:
+        select:
+          options: [auto, always, never]
 update_job:
   fields:
     job:
@@ -131,6 +145,20 @@ update_job:
       selector:
         label:
           multiple: true
+    action:
+      example: "Clean"
+      selector:
+        select:
+          options: [Clean, Wipe, Dust, Vacuum, Mop, Sweep, Scrub, Wash, Change, Empty, Take out, Tidy, Sort, Clear, Organise, Check, Test, Review, Replace, Restock, Water, Weed, Spray, Mow]
+    object:
+      example: "Oven"
+      selector:
+        text:
+    routine:
+      example: "auto"
+      selector:
+        select:
+          options: [auto, always, never]
 remove_job:
   fields:
     job:

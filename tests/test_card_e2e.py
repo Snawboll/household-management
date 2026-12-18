@@ -46,7 +46,7 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
     now = dt_util.now()
     for name, every, room, owner, ago in (
         ("Change the sheets", 8, "Main bedroom", "person.alex", 11),
-        ("Wipe out the fridge", 8, "Kitchen", None, 6),
+        ("Wipe out the fridge", 30, "Kitchen", None, 28),
         ("Feed the cat", 1, None, None, 2),
         ("Clean the shower screen", 14, "Bathroom", "person.sam", 13),
         ("Clear the gutters", 90, None, None, 10),
@@ -57,6 +57,7 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
             **({"owner": owner} if owner else {}), "last_done": (now - timedelta(days=ago)).isoformat(),
             **({"labels": ["Weekly"], "materials": ["Spray", "Cloth"],
                 "note": "Top shelf first.\nThrow out anything past its date."} if name == "Wipe out the fridge" else {}),
+            **({"action": "Clean", "object": "gutters"} if name == "Clear the gutters" else {}),
         }, blocking=True)
     await hass.async_block_till_done()
     labels = lr.async_get(hass)

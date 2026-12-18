@@ -24,12 +24,29 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.15.0";
+const VERSION = "0.16.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
 const TIME_PRESETS = [[null, "No limit"], [30, "30 min"], [60, "1 h"], [90, "1½ h"], [120, "2 h"], [180, "3 h"]];
 const VIEW_KEY = "household-management-card:view"; // "rooms" (default) or "due", per browser
+// BR-UI-12: how a job with an action and object is named on its tile, per browser:
+// "icon" (the action's icon, then the object), "word" (the action small above the
+// object) or "full" (the job's full name).
+const NAMES_KEY = "household-management-card:names";
+const NAME_MODES = [["icon", "Icons"], ["word", "Words"], ["full", "Full names"]];
+// BR-JOB-10: each action's icon (Material Design Icons, as HA has them) and an emoji
+// for outside HA.
+const ACTIONS = {
+  Clean: ["mdi:spray-bottle", "🧴"], Wipe: ["mdi:hand-wash", "🧽"], Dust: ["mdi:feather", "🪶"],
+  Vacuum: ["mdi:vacuum", "🧹"], Mop: ["mdi:bucket-outline", "🪣"], Sweep: ["mdi:broom", "🧹"],
+  Scrub: ["mdi:brush", "🪥"], Wash: ["mdi:washing-machine", "🫧"], Change: ["mdi:swap-horizontal", "🔄"],
+  Empty: ["mdi:delete-outline", "🗑️"], "Take out": ["mdi:trash-can-outline", "🗑️"], Tidy: ["mdi:shimmer", "✨"],
+  Sort: ["mdi:sort-variant", "🗂️"], Clear: ["mdi:package-variant-closed", "📦"], Organise: ["mdi:file-cabinet", "🗄️"],
+  Check: ["mdi:magnify", "🔍"], Test: ["mdi:check-circle-outline", "✅"], Review: ["mdi:clipboard-check-outline", "📋"],
+  Replace: ["mdi:wrench", "🔧"], Restock: ["mdi:cart-outline", "🛒"], Water: ["mdi:watering-can", "🚿"],
+  Weed: ["mdi:sprout", "🌱"], Spray: ["mdi:spray", "💨"], Mow: ["mdi:mower", "🌿"],
+};
 const FILTER_KEY = "household-management-card:filter"; // BR-UI-05: per browser, per owner tab
 const NONE = "__none"; // filter value: no owner / no room
 const COLLAPSE_KEY = "household-management-card:collapsed"; // BR-UI-09: per browser, per owner tab
@@ -195,7 +212,7 @@ const STYLE = `
   .rt.due, .rt.in_progress { border-left-color: var(--warning-color, #f59e0b); }
   .rt.soon { border-left-color: color-mix(in srgb, var(--warning-color, #f59e0b) 45%, transparent); }
   .rt.needed { border-left-color: var(--primary-color); }
-  .rt.over { border-left-color: var(--error-color, #db4437); }
+  .rt.overdue { border-left-color: var(--error-color, #db4437); }
   .rt.done { border-left-color: var(--success-color, #43a047); }
   .rt.fin { opacity: .65; border-left-color: var(--success-color, #43a047); }
   .rt .sub.late { color: var(--error-color, #db4437); font-weight: 500; }
@@ -204,6 +221,9 @@ const STYLE = `
   .rt .name { font-weight: 500; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.25; overflow-wrap: anywhere; }
   .rt .sub { font-size: .85em; color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rt .tick { width: 36px; height: 36px; flex: none; }
+  .rt .act-i { color: var(--primary-color); margin-right: 6px; --mdc-icon-size: 18px; vertical-align: -2px; }
+  .rt .act-w { display: block; font-size: .7em; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--primary-color); line-height: 1.3; }
+  .sublane { margin: 6px 0 2px; font-size: .75em; font-weight: 600; color: var(--secondary-text-color); }
   .lane { margin: 16px 0 4px; font-size: .8em; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--primary-color); }
   .schip.done { --c: var(--success-color, #43a047); }
   .schip.idle { --c: var(--secondary-text-color); }
@@ -283,6 +303,12 @@ class HouseholdManagementCard extends HTMLElement {
       this._view = localStorage.getItem(VIEW_KEY) === "due" ? "due" : "rooms";
     } catch (_e) {
       this._view = "rooms";
+    }
+    try {
+      const names = localStorage.getItem(NAMES_KEY);
+      this._names = NAME_MODES.some(([m]) => m === names) ? names : "icon";
+    } catch (_e) {
+      this._names = "icon";
     }
   }
 
@@ -493,7 +519,10 @@ class HouseholdManagementCard extends HTMLElement {
     let html = `<div class="filters" role="group" aria-label="Filter jobs">
       <button class="btn small ${n ? "primary" : ""}" data-action="filter-toggle" aria-expanded="${!!this._showFilter}">Filter${n ? ` · ${n}` : ""} ${this._showFilter ? "▴" : "▾"}</button>`;
     if (n) html += `<button class="btn small" data-action="filter-clear">Clear</button>`;
-    html += `<button class="btn small" data-action="collapse-all" style="margin-left:auto">Collapse all</button>`;
+    // BR-UI-12: try the action as an icon, a word, or the full name.
+    const mode = NAME_MODES.find(([m]) => m === this._names) || NAME_MODES[0];
+    html += `<button class="btn small" data-action="names-mode" title="How actions show on the tiles: tap to switch" style="margin-left:auto">${esc(mode[1])}</button>`;
+    html += `<button class="btn small" data-action="collapse-all">Collapse all</button>`;
     if (!this._showFilter) return html + `</div>`;
     if (!this._owner()) html += sel("owner", "Person", [...d.people.map((p) => [p.entity_id, p.name]), [NONE, "Nobody"]]);
     html += sel("room", "Room", [...d.areas.map((a) => [a.area_id, a.name]), [NONE, "No room"]]);
@@ -545,10 +574,16 @@ class HouseholdManagementCard extends HTMLElement {
       const projects = jobs.filter((j) => !j.routine && j.stage_count);
       const rest = jobs.filter((j) => !j.routine && !j.stage_count);
       if (!jobs.length) html += `<div class="empty">No jobs match the filter.</div>`;
-      if (routines.length) html += this._routineStrip(routines);
-      if (rest.length) {
-        if (routines.length || projects.length) html += `<div class="lane">Jobs</div>`;
-        html += this._view === "due" ? this._dueView(rest) : this._roomView(rest);
+      // BR-UI-12: by room, each room's routines are a row at the top of its section;
+      // by due date, they're one strip at the top.
+      if (this._view === "due") {
+        if (routines.length) html += this._routineStrip(routines);
+        if (rest.length) {
+          if (routines.length || projects.length) html += `<div class="lane">Jobs</div>`;
+          html += this._dueView(rest);
+        }
+      } else if (routines.length || rest.length) {
+        html += this._roomView([...routines, ...rest]);
       }
       if (projects.length) {
         const count = projects.filter(todo).length;
@@ -576,12 +611,17 @@ class HouseholdManagementCard extends HTMLElement {
   _routineStrip(list) {
     // BR-UI-10: what's due first, then coming up, then done for now. A tick does the
     // job (or its current stage); the name opens its details.
-    const order = (j) => (doneToday(j) ? 3 : j.status === "due" || j.status === "in_progress" ? 0 : j.status === "soon" ? 1 : 2);
-    const sorted = [...list].sort((a, b) => order(a) - order(b));
+    const sorted = this._routineOrder(list);
     const count = list.filter(todo).length;
     let html = this._head("lane:routines", "Routines", `${count ? `${count} to do · ` : ""}${list.length}`);
     if (this._collapsed.has("lane:routines")) return html;
-    return html + this._tiles(sorted, false, "routines");
+    return html + this._tiles(sorted, true, "routines");
+  }
+
+  _routineOrder(list) {
+    // To do first, then coming up, then the rest, then done today.
+    const order = (j) => (doneToday(j) ? 3 : j.status === "due" || j.status === "in_progress" ? 0 : j.status === "soon" ? 1 : 2);
+    return [...list].sort((a, b) => order(a) - order(b));
   }
 
   _roomView(list) {
@@ -595,8 +635,13 @@ class HouseholdManagementCard extends HTMLElement {
       if (!jobs.length) return "";
       const count = jobs.filter(todo).length;
       const key = `room:${g.area_id || NONE}`;
+      const routines = jobs.filter((j) => j.routine);
+      const others = jobs.filter((j) => !j.routine);
       return this._head(key, esc(g.room || "No room"), `${count ? `${count} to do · ` : ""}${jobs.length}`)
-        + (this._collapsed.has(key) ? "" : this._tiles(jobs, false));
+        + (this._collapsed.has(key) ? ""
+          : (routines.length ? `<div class="sublane">Routines</div>${this._tiles(this._routineOrder(routines), false, "routines")}` : "")
+            + (routines.length && others.length ? `<div class="sublane">Jobs</div>` : "")
+            + this._tiles(others, false));
     }).join("");
   }
 
@@ -617,6 +662,14 @@ class HouseholdManagementCard extends HTMLElement {
       if (this._showAll) html += this._tiles(later);
     }
     return html;
+  }
+
+  _tileName(j) {
+    // BR-UI-12: "🧴 Oven", or "CLEAN" small above "Oven", or the full name.
+    const act = j.action && ACTIONS[j.action];
+    if (this._names === "full" || !j.object) return esc(j.name);
+    if (this._names === "word" || !act) return `<span class="act-w">${esc(j.action || "")}</span>${esc(j.object)}`;
+    return `<span class="act-i" title="${esc(j.action)}" aria-label="${esc(j.action)}">${this._icon(act[0], act[1])}</span>${esc(j.object)}`;
   }
 
   _tiles(list, showRoom = true, cls = "") {
@@ -644,14 +697,14 @@ class HouseholdManagementCard extends HTMLElement {
     // A staged job's stage opens its checklist (BR-STAGE-11); the room comes last.
     if (j.stage_count && !gone) bits.push(`<button class="stage" data-action="stages" data-id="${esc(j.id)}" aria-label="Stages of ${esc(j.name)}">${esc(stageText(j))}</button>`);
     if (showRoom && j.room) bits.push(esc(j.room));
-    const edge = gone || doneToday(j) ? "fin" : j.overdue ? "due over" : j.status;
+    const edge = gone || doneToday(j) ? "fin" : j.overdue ? "due overdue" : j.status;
     const tickLabel = j.stage_count ? `Tick off ${j.stage_name} for ${j.name}` : `Mark ${j.name} done`;
     const right = gone ? `<span class="tick on" title="Done">✓</span>`
       : idle ? `<button class="raise small" data-action="raise" data-id="${esc(j.id)}" aria-label="Raise ${esc(j.name)}: it needs doing">Raise</button>`
       : `<button class="tick" data-action="done" data-id="${esc(j.id)}" title="${j.stage_count ? esc(j.stage_name) : "Done"}" aria-label="${esc(tickLabel)}">✓</button>`;
-    return `<div class="rt ${esc(edge)}">
+    return `<div class="rt ${esc(edge)}" data-job="${esc(j.name)}">
       <div class="main" data-action="job-details" data-id="${esc(j.id)}" role="button" tabindex="0">
-        <div class="name ${gone ? "done-name" : ""}">${esc(j.name)}${this._initials(j.owner)}</div>
+        <div class="name ${gone ? "done-name" : ""}">${this._tileName(j)}${this._initials(j.owner)}</div>
         <div class="sub ${j.overdue ? "late" : ""}">${bits.join(" · ")}</div></div>
       ${right}</div>`;
   }
@@ -844,6 +897,16 @@ class HouseholdManagementCard extends HTMLElement {
       case "toggle-all":
         this._showAll = !this._showAll;
         return this._render();
+      case "names-mode": {
+        const i = NAME_MODES.findIndex(([m]) => m === this._names);
+        this._names = NAME_MODES[(i + 1) % NAME_MODES.length][0];
+        try {
+          localStorage.setItem(NAMES_KEY, this._names);
+        } catch (_e) {
+          // storage blocked: it lasts until the page reloads
+        }
+        return this._render();
+      }
       case "view":
         this._view = el.dataset.view === "due" ? "due" : "rooms";
         try {
@@ -1132,6 +1195,8 @@ class HouseholdManagementCard extends HTMLElement {
         ? fact("mdi:calendar-clock", "📅", "Next due", `${esc(fmtDay(job.next_due))}${job.due_override ? " <small>(moved)</small>" : ""}`) : "",
       fact("mdi:history", "🕘", "Last done", job.last_done
         ? `${esc(fmtDay(job.last_done.slice(0, 10)))}${job.last_done_by && person(job.last_done_by) ? ` <small>by ${esc(person(job.last_done_by))}</small>` : ""}` : "Never"),
+      job.action ? fact((ACTIONS[job.action] || [])[0] || "mdi:checkbox-marked-outline", (ACTIONS[job.action] || [])[1] || "✔️", "Action",
+        `${esc(job.action)}${job.object ? ` <small>· ${esc(job.object)}</small>` : ""}`) : "",
       fact("mdi:door", "🚪", "Room", esc(job.room || "Any room")),
       fact("mdi:account", "👤", "Usually done by", esc(job.owner ? person(job.owner) || job.owner : "Anyone")),
       job.estimate_minutes || job.measured_minutes ? fact("mdi:timer-outline", "⏱️", "Estimate",
@@ -1223,6 +1288,12 @@ class HouseholdManagementCard extends HTMLElement {
       ${job ? `<div class="sub">${esc(status)}${job.last_done ? ` · last done ${esc(fmtDay(job.last_done.slice(0, 10)))}${job.last_done_by && this._person(job.last_done_by) ? ` by ${esc(this._person(job.last_done_by).name)}` : ""}` : " · never done"}</div>` : `<div class="sub" id="f-help">${help[kind]}</div>`}
       <label for="f-name">Job</label>
       <input id="f-name" value="${esc(job?.name || "")}" placeholder="e.g. Change the sheets" data-enter="save-job" data-id="${esc(job?.id || "")}">
+      <div class="pair">
+        <div><label for="f-action">Action</label>
+          <select id="f-action"><option value="">None</option>${Object.keys(ACTIONS).map((a) => `<option ${job?.action === a ? "selected" : ""}>${esc(a)}</option>`).join("")}</select></div>
+        <div style="flex:2"><label for="f-object">Object (short name on tiles)</label>
+          <input id="f-object" maxlength="60" placeholder="e.g. Oven" value="${esc(job?.object || "")}"></div>
+      </div>
       <label>Kind</label>
       <div class="seg" id="f-kind" role="group" aria-label="Kind">
         <button type="button" data-kind="recurring" class="${kind === "recurring" ? "on" : ""}" aria-pressed="${kind === "recurring"}">Recurring</button>
@@ -1237,6 +1308,9 @@ class HouseholdManagementCard extends HTMLElement {
         <div><label for="f-lead">Heads-up days</label><input id="f-lead" type="number" min="0" max="60" inputmode="numeric" placeholder="Off" value="${esc(job?.lead_days ?? "")}"></div>
       </div>
       ${job ? "" : `<label class="check" id="f-raised-wrap"${kind === "adhoc" ? "" : " hidden"}><input type="checkbox" id="f-raised" checked> Needs doing now</label>`}
+      <label for="f-routine">Routine</label>
+      <select id="f-routine">${[["auto", "Auto: every fortnight or more often"], ["always", "Always a routine"], ["never", "Never a routine"]]
+        .map(([v, l]) => `<option value="${v}" ${(job?.routine_mode || "auto") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
       <label for="f-est">Estimate (minutes)</label>
       <input id="f-est" type="number" min="1" max="1440" inputmode="numeric" placeholder="Optional, e.g. 20" value="${esc(job?.estimate_minutes ?? "")}">
       ${job?.measured_minutes ? `<button type="button" class="linkbtn" data-action="use-measured" data-minutes="${job.measured_minutes}">Use measured time (${esc(durText(job.measured_minutes))})</button>` : ""}
@@ -1312,6 +1386,9 @@ class HouseholdManagementCard extends HTMLElement {
       .concat($("f-newlabel").value.split(",").map((x) => x.trim()).filter(Boolean));
     if (stages.length === 1) return this._toast("A job needs at least two stages, or none");
     const often = kind === "recurring" ? { every_days: every, lead_days: lead } : {};
+    const action = $("f-action").value || null;
+    const object = $("f-object").value.trim() || null;
+    const routine = $("f-routine").value;
     const old = id ? this._data.jobs.find((j) => j.id === id) : null;
     // Only send stages when they changed: a new list starts again at the first stage.
     const stagesChanged = !old || stageLines(old).join("\n") !== stages.join("\n");
@@ -1324,12 +1401,13 @@ class HouseholdManagementCard extends HTMLElement {
     const r = id
       ? await this._call("update_job", {
           job: id, name, kind, ...often, estimate_minutes: est, room: room || null, owner: owner || null, note, materials,
-          ...(stagesChanged ? { stages } : {}), ...(labelsChanged ? { labels } : {}),
+          ...(stagesChanged ? { stages } : {}), ...(labelsChanged ? { labels } : {}), action, object, routine,
         })
       : await this._call("add_job", {
           name, kind, ...often, ...(kind === "adhoc" ? { raised: $("f-raised").checked } : {}),
           ...(est !== null ? { estimate_minutes: est } : {}), ...(room ? { room } : {}), ...(owner ? { owner } : {}), ...(note.trim() ? { note } : {}),
           ...(materials.length ? { materials } : {}), ...(stages.length ? { stages } : {}), ...(labels.length ? { labels } : {}),
+          ...(action ? { action } : {}), ...(object ? { object } : {}), ...(routine !== "auto" ? { routine } : {}),
         });
     if (r) {
       if (sheet.hidden) this._closeSheet(); // unless another sheet was opened meanwhile

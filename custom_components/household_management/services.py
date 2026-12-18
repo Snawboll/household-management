@@ -87,13 +87,15 @@ def _add_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str
         d["name"], d.get("every_days"), area, owner, last, d.get("note"),
         kind=d.get("kind") or "recurring", estimate_minutes=d.get("estimate_minutes"), raised=d.get("raised", True),
         lead_days=d.get("lead_days"), materials=d.get("materials"), stages=d.get("stages"),
+        action=d.get("action"), object=d.get("object"), routine=d.get("routine"),
     ), then=lambda job: m.set_job_labels(job["id"], d["labels"]) if d.get("labels") else None)
     return {"job_id": job["id"], **_describe(m, job)}
 
 
 def _update_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
     changes: dict[str, Any] = {}
-    for key in ("name", "every_days", "kind", "estimate_minutes", "lead_days", "materials", "stages"):
+    for key in ("name", "every_days", "kind", "estimate_minutes", "lead_days", "materials", "stages",
+                "action", "object", "routine"):
         if key in d:
             changes[key] = d[key]  # an empty estimate, lead time or list clears it
     if "room" in d:
@@ -229,6 +231,9 @@ JOB_FIELDS = {
     vol.Optional("labels"): ITEMS,
     vol.Optional("owner"): OWNER,
     vol.Optional("note"): vol.Any(None, cv.string),
+    vol.Optional("action"): vol.Any(None, cv.string),
+    vol.Optional("object"): vol.Any(None, cv.string),
+    vol.Optional("routine"): vol.Any(None, vol.In(["auto", "always", "never"])),
 }
 
 SERVICES: dict[str, tuple[dict | vol.Schema, Handler]] = {

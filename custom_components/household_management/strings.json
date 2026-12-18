@@ -101,6 +101,18 @@
         "labels": {
           "name": "Labels",
           "description": "Replaces the labels on the job's device (made if they don't exist). Empty removes them."
+        },
+        "action": {
+          "name": "Action",
+          "description": "What's done, shown as an icon or word beside the object on the card: Clean, Wipe, Dust, Vacuum, Mop, Sweep, Scrub, Wash, Change, Empty, Take out, Tidy, Sort, Clear, Organise, Check, Test, Review, Replace, Restock, Water, Weed, Spray or Mow. Empty clears it."
+        },
+        "object": {
+          "name": "Object",
+          "description": "What the action is done to, such as Oven: the short name on the card's tiles. Empty clears it."
+        },
+        "routine": {
+          "name": "Routine",
+          "description": "auto (a routine if it repeats every fortnight or more often), always or never."
         }
       }
     },
@@ -155,6 +167,18 @@
         "labels": {
           "name": "Labels",
           "description": "Replaces the labels on the job's device (made if they don't exist). Empty removes them."
+        },
+        "action": {
+          "name": "Action",
+          "description": "What's done, shown as an icon or word beside the object on the card: Clean, Wipe, Dust, Vacuum, Mop, Sweep, Scrub, Wash, Change, Empty, Take out, Tidy, Sort, Clear, Organise, Check, Test, Review, Replace, Restock, Water, Weed, Spray or Mow. Empty clears it."
+        },
+        "object": {
+          "name": "Object",
+          "description": "What the action is done to, such as Oven: the short name on the card's tiles. Empty clears it."
+        },
+        "routine": {
+          "name": "Routine",
+          "description": "auto (a routine if it repeats every fortnight or more often), always or never."
         }
       }
     },
