@@ -24,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.17.0";
+const VERSION = "0.17.1";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -227,7 +227,11 @@ const STYLE = `
   .rt .tick { width: 36px; height: 36px; flex: none; }
   .rt .act-i { color: var(--primary-color); margin-right: 6px; --mdc-icon-size: 18px; vertical-align: -2px; }
   .rt .act-w { display: block; font-size: .7em; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--primary-color); line-height: 1.3; }
-  .sublane { margin: 6px 0 2px; font-size: .75em; font-weight: 600; color: var(--secondary-text-color); }
+  .sublane { display: flex; align-items: center; gap: 4px; margin: 8px 0 4px; font-size: .8em; font-weight: 700; letter-spacing: .04em; color: var(--secondary-text-color); }
+  .sublane ha-icon { --mdc-icon-size: 16px; }
+  .sublane.jobs { border-top: 1px solid var(--divider-color); padding-top: 10px; margin-top: 4px; }
+  /* Routines are lighter, outlined tiles; other jobs keep the filled tile. */
+  .strip.routines .rt { background: transparent; border-top: 1px solid var(--divider-color); border-right: 1px solid var(--divider-color); border-bottom: 1px solid var(--divider-color); padding-top: 6px; padding-bottom: 6px; }
   .lane { margin: 16px 0 4px; font-size: .8em; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--primary-color); }
   .schip.done { --c: var(--success-color, #43a047); }
   .schip.idle { --c: var(--secondary-text-color); }
@@ -554,9 +558,9 @@ class HouseholdManagementCard extends HTMLElement {
     // BR-UI-12: try the action as an icon, a word, or the full name.
     const mode = NAME_MODES.find(([m]) => m === this._names) || NAME_MODES[0];
     // BR-UI-13: routines show only when due (and once ticked today), unless turned off.
-    html += `<button class="btn small ${this._routinesDue ? "primary" : ""}" data-action="routines-due" aria-pressed="${this._routinesDue}" title="Routines: show only the ones due, or all of them" style="margin-left:auto">Routines: ${this._routinesDue ? "due" : "all"}</button>`;
+    html += `<button class="btn small ${this._routinesDue ? "primary" : ""}" data-action="routines-due" aria-pressed="${this._routinesDue}" title="Hide routines until they're due" style="margin-left:auto">${this._routinesDue ? "✓ " : ""}Due routines only</button>`;
     // BR-UI-14: To do narrows the other jobs to what needs doing: due, in progress, raised.
-    html += `<button class="btn small ${this._todoOnly ? "primary" : ""}" data-action="todo-only" aria-pressed="${this._todoOnly}" title="Other jobs: show only the ones to do">To do</button>`;
+    html += `<button class="btn small ${this._todoOnly ? "primary" : ""}" data-action="todo-only" aria-pressed="${this._todoOnly}" title="Hide other jobs until they're due or raised">${this._todoOnly ? "✓ " : ""}To-do jobs only</button>`;
     html += `<button class="btn small" data-action="names-mode" title="How actions show on the tiles: tap to switch">${esc(mode[1])}</button>`;
     html += `<button class="btn small" data-action="collapse-all">Collapse all</button>`;
     if (!this._showFilter) return html + `</div>`;
@@ -703,8 +707,8 @@ class HouseholdManagementCard extends HTMLElement {
       const others = jobs.filter((j) => !j.routine);
       return this._head(key, esc(g.room || "No room"), `${count ? `${count} to do · ` : ""}${jobs.length}`)
         + (this._collapsed.has(key) ? ""
-          : (routines.length ? `<div class="sublane">Routines</div>${this._tiles(this._routineOrder(routines), false, "routines")}` : "")
-            + (routines.length && others.length ? `<div class="sublane">Jobs</div>` : "")
+          : (routines.length ? `<div class="sublane rtn"><ha-icon icon="mdi:sync"></ha-icon>Routines</div>${this._tiles(this._routineOrder(routines), false, "routines")}` : "")
+            + (routines.length && others.length ? `<div class="sublane jobs">Other jobs</div>` : "")
             + this._tiles(others, false));
     }).join("");
   }
