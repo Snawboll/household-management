@@ -1,4 +1,4 @@
-// Checks the card's pure rules for which jobs show where (BR-UI-05, BR-UI-10, BR-UI-13),
+// Checks the card's pure rules for which jobs show where (BR-UI-05, BR-UI-10, BR-UI-13, BR-UI-17),
 // case by case, in a real browser. Usage: node logic.js CARD_JS
 // Prints one JSON line: {"results": [{"name": ..., "ok": true|false, "error": ...}]}.
 const { chromium } = require("playwright");
@@ -57,6 +57,37 @@ const [cardJs] = process.argv.slice(2);
     check("BR-UI-05 kind", () => eq(pass({ kind: "adhoc" }), ["Vacuum the couch"]));
     check("BR-UI-05 label pill", () => eq(pass({ label: "cleaner" }), ["Clean the oven"]));
     check("BR-UI-05 fields combine", () => eq(pass({ label: "cleaner", room: "lounge" }), []));
+    // BR-UI-17: what to suggest for the time there is.
+    check("BR-UI-17 suggests what fits, most overdue first, unestimated last", () => {
+      const jobs = [
+        job({ name: "Quick late", status: "due", days_until_due: -5, estimate_minutes: 10 }),
+        job({ name: "Quick due", status: "due", days_until_due: 0, estimate_minutes: 5 }),
+        job({ name: "Too long", status: "due", days_until_due: -9, estimate_minutes: 45 }),
+        job({ name: "No estimate", status: "needed", kind: "adhoc", raised_days: 30 }),
+        job({ name: "Not due", status: "soon", days_until_due: 2, estimate_minutes: 5 }),
+        job({ name: "Raised long ago", status: "needed", kind: "adhoc", raised_days: 8, estimate_minutes: 15 }),
+      ];
+      eq(L.suggestJobs(jobs, 15, null).map((j) => j.name), ["Raised long ago", "Quick late", "Quick due", "No estimate"]);
+      eq(L.suggestJobs(jobs, 5, null).map((j) => j.name), ["Quick due", "No estimate"]);
+    });
+    check("BR-UI-17 yours or nobody's when signed in, anyone's on a shared login", () => {
+      const jobs = [
+        job({ name: "Alex's", status: "due", days_until_due: 0, estimate_minutes: 5, owner: "person.alex" }),
+        job({ name: "Sam's next", status: "due", days_until_due: -1, estimate_minutes: 5, owner: "person.alex", assignee: "person.sam" }),
+        job({ name: "Nobody's", status: "due", days_until_due: 0, estimate_minutes: 5 }),
+      ];
+      eq(L.suggestJobs(jobs, 5, "person.alex").map((j) => j.name), ["Alex's", "Nobody's"]);
+      eq(L.suggestJobs(jobs, 5, "person.sam").map((j) => j.name), ["Sam's next", "Nobody's"]);
+      eq(L.suggestJobs(jobs, 5, null).length, 3);
+    });
+    check("BR-UI-17 nothing waiting on a stage or already done", () => {
+      const later = new Date(Date.now() + 3600000).toISOString();
+      eq(L.suggestJobs([
+        job({ name: "Held", status: "in_progress", estimate_minutes: 5, stage_held: true }),
+        job({ name: "Ready later", status: "in_progress", estimate_minutes: 5, stage_ready_at: later }),
+        job({ name: "Done", status: "done", estimate_minutes: 5, last_done: today }),
+      ], 60, null), []);
+    });
     // BR-JOB-11: who's doing it next time counts as the person, ahead of the owner.
     check("BR-JOB-11 the next-time person is who the job belongs to", () => {
       const c = job({ name: "Mop", owner: "person.alex", assignee: "person.sam" });

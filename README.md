@@ -65,7 +65,7 @@ The integration serves and registers its own dashboard card. Add it with:
 
 ```yaml
 type: custom:household-management-card
-show: regular   # or: session, rooms. Leave out for all of them.
+show: regular   # or: session, rooms, suggest. Leave out for jobs and sessions.
 owner: person.alex   # optional: just this person's jobs
 include_unowned: true  # optional, with owner: plus jobs nobody owns
 ```
@@ -90,7 +90,8 @@ New jobs start spread out over their first interval rather than all due at once 
 does the same for older never-done jobs), and a job only turns red once it's late by a quarter of its
 interval. Tap a section header to fold it away. `show: session` has **＋ Session**: name it, say how
 long you've got, and pick jobs room by room, with a hint for which fit, or stick it to a room.
-`show: rooms` shows just the sticky room sessions.
+`show: rooms` shows just the sticky room sessions. `show: suggest` is a small card for a hub: pick how long you've got,
+and it suggests one job that fits, with **Another** and **▶ Start** (its timer).
 
 The full behaviour is in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 

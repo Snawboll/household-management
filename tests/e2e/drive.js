@@ -467,6 +467,23 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await mount({ owner: "person.alex", include_unowned: true, show: "regular" });
   await row("Clear the gutters").waitFor(); // unowned included
 
+  // BR-UI-17: suggest a job for the time there is; Another; Start begins its timer.
+  await mount({ show: "suggest" });
+  await expect(/Suggest a job[\s\S]*How long have you got\?/, "suggest asks for the time");
+  if (await card.locator("#new-job").isVisible()) throw new Error("＋ Job on the suggest card");
+  await click('[data-action=suggest][data-min="60"]');
+  await expect(/In 1 hour, how about:/, "a job suggested");
+  await shot("14-suggest");
+  const first = await card.locator(".sg-job .name").textContent();
+  if (await card.locator("[data-action=suggest-next]").count()) {
+    await click("[data-action=suggest-next]");
+    if ((await card.locator(".sg-job .name").textContent()) === first) throw new Error("Another showed the same job");
+  }
+  await click("[data-action=suggest-start]");
+  await expect(/Timer started/, "started from the suggestion");
+  await expect(/Mark done · <1 min/, "its details open with the timer running");
+  await click("#dlg [data-action=timer-cancel]");
+
   console.log(JSON.stringify({ ok: true, errors }));
   await browser.close();
 })().catch((e) => {
