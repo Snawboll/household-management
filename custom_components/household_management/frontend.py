@@ -33,7 +33,7 @@ async def _async_resource_collection(hass: HomeAssistant):
     if "lovelace" not in hass.config.components:
         return None
     try:
-        from homeassistant.components.lovelace.const import (  # noqa: PLC0415
+        from homeassistant.components.lovelace.const import (
             LOVELACE_DATA,
             MODE_STORAGE,
         )
@@ -84,6 +84,6 @@ async def async_setup_frontend(hass: HomeAssistant) -> None:
         _LOGGER.exception("Couldn't register the card as a dashboard resource")
     # The frontend is always loaded in a real install; tests run without it.
     if "frontend" in hass.config.components:
-        from homeassistant.components.frontend import add_extra_js_url  # noqa: PLC0415
+        from homeassistant.components.frontend import add_extra_js_url
 
         add_extra_js_url(hass, url)

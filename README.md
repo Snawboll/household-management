@@ -34,7 +34,7 @@ Rooms are your Home Assistant **areas**.
 | Entity | What it is |
 |---|---|
 | A device per job, in its room's area | Move the device to another area to move the job |
-| `sensor.<job>` | `due`, `soon` or `done` (recurring), `needed` or `idle` (ad hoc), `needed` or `done` (once-off), or `in_progress` once a staged job is started, with `kind`, `next_due`, `days_until_due`, `every_days` (these three null unless recurring), `estimate_minutes`, `raised`, `session`, `last_done`, `last_done_by`, `owner`, `room`, `note`, `labels`, `lead_days`, `due_override`, `materials`, `stages`, `stage_name`, `stage_number`, `stage_count`, `stage_waits`, `stage_ready_at`, `round_started`, `timer_started`, `timer_by`, `measured_minutes` |
+| `sensor.<job>` | `due`, `soon` or `done` (recurring), `needed` or `idle` (ad hoc), `needed` or `done` (once-off), or `in_progress` once a staged job is started, with `kind`, `next_due`, `days_until_due`, `every_days` (these three null unless recurring), `overdue`, `routine`, `action`, `object`, `estimate_minutes`, `raised`, `session`, `last_done`, `last_done_by`, `owner`, `room`, `note`, `labels`, `lead_days`, `due_override`, `materials`, `stages`, `stage_name`, `stage_number`, `stage_count`, `stage_waits`, `stage_ready_at`, `round_started`, `timer_started`, `timer_by`, `measured_minutes` |
 | `button.<job>_done` | Marks the job done now (or, with stages, ticks the current stage), recording who pressed it |
 | `sensor.household_sessions` | How many sessions are open |
 | `sensor.household_session_<name>` | One open session: `active`, with planned, done and remaining minutes, `sticky` and `room`. Goes when the session ends |
@@ -43,9 +43,10 @@ Rooms are your Home Assistant **areas**.
 Events (all start `household_management_`): `job_done`, `stage_done`, `job_coming_due`, `job_skipped`,
 `job_snoozed` and `session_ended`. Every event about a job carries its `job_id`, `name`, `room` and `labels`.
 
-Actions: `add_job`, `update_job` (both take `labels`, `materials`, `stages` and `lead_days`), `remove_job`,
-`complete_job`, `complete_stage` (optionally up to a given `stage`), `untick_stage`, `hold_stage` / `release_stage`, `fresh_start` (`add_job` / `update_job` also take `action` and `object`)
-(hold a stage while an appliance runs, with a reason and when it should be ready), `set_stages`, `raise_job`,
+Actions: `add_job`, `update_job` (both take `labels`, `materials`, `stages`, `lead_days`, `action` and
+`object`), `remove_job`, `complete_job`, `complete_stage` (optionally up to a given `stage`), `untick_stage`,
+`hold_stage` / `release_stage` (hold a stage while an appliance runs, with a reason and when it should be
+ready), `set_stages`, `raise_job`, `fresh_start`,
 `start_timer`, `stop_timer` (`complete` to mark it done too), `cancel_timer`,
 `skip_job`, `snooze_job`, `start_session`
 (`sticky` and `room` for a room's session), `rename_session`, `add_to_session`, `remove_from_session`,
@@ -68,18 +69,27 @@ owner: person.alex   # optional: just this person's jobs
 include_unowned: true  # optional, with owner: plus jobs nobody owns
 ```
 
-It shows the jobs grouped by room (or, with the toggle, **Due now**, **Coming up** and **Later**),
-with a **Filter** (person, room, status, kind, label; remembered per browser), and any open sessions,
-with one-tap ticks, the current stage, materials, a **Raise** button on idle ad hoc jobs, and a
-**＋ Job** form. It's display-first: tapping a job shows its details, with **Mark done**, a **timer**, and **Skip this
+It shows the jobs as compact tiles (a coloured status edge, "CLEAN" over "Oven", one status line and a
+tick), grouped by room or by due date (**Due now**, **Coming up**, **Later**), and any open sessions.
+
+- A **search box** at the top narrows the list as you type.
+- **Label pills** next to the **Filter** button show one label's jobs in a tap.
+- The **Filter** panel has **Show** (all jobs; all, but routines only when due, the default; or only
+  what's to do), **Person**, **Room** and **Kind**, plus **Clear all** and **Collapse all**. It's
+  remembered per browser.
+- A job is a **routine** when it has the Home Assistant label **Routine**. Routines come first in each
+  room; staged jobs that aren't routines are **Projects**, at the bottom.
+
+It's display-first: tapping a job shows its details, with **Mark done**, a **timer**, and **Skip this
 time** and **Snooze** for recurring jobs; **Edit** there opens the editor, so a stray tap can't change a
-job's settings. A timed job records how long it took, and after 3 timed runs shows its measured time. `show: session` has **＋ Session**: name it,
-say how long you've got, and pick jobs room by room, with a hint for which fit, or stick it to a room.
-Every job shows as a compact tile with a coloured status edge and a tick. Jobs come in three lanes: **Routines** (jobs with the Routine label) at the top of each room, then the other **Jobs**,
-then staged **Projects**. New jobs start spread out over their first interval rather than all due at once
-(**Spread them out** does the same for older never-done jobs), and a job only turns red once it's late by
-a quarter of its interval. `show: rooms` shows just the sticky room sessions. Tap a room or section header (or a session's title) to fold it away, or use **Collapse all**;
-what's folded is remembered per browser.
+job's settings. A timed job records how long it took, and after 3 timed runs shows its measured time.
+New jobs start spread out over their first interval rather than all due at once (**Spread them out**
+does the same for older never-done jobs), and a job only turns red once it's late by a quarter of its
+interval. Tap a section header to fold it away. `show: session` has **＋ Session**: name it, say how
+long you've got, and pick jobs room by room, with a hint for which fit, or stick it to a room.
+`show: rooms` shows just the sticky room sessions.
+
+The full behaviour is in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 
 ### Upgrading from 0.6 or earlier
 
@@ -106,4 +116,5 @@ pip install -r requirements_test.txt
 pytest -q
 ```
 
-The card's end-to-end test needs Node and Playwright and is skipped without them.
+The card's browser tests (`tests/e2e/`) need Node and Playwright and are skipped without them.
+`tests/test_traceability.py` checks every requirement in `docs/REQUIREMENTS.md` is named by a test.

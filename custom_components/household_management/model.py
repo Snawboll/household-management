@@ -25,9 +25,9 @@ Rooms are Home Assistant areas, passed in by id.
 from __future__ import annotations
 
 from collections.abc import Callable
-import re
 from datetime import date, datetime, timedelta
 import math
+import re
 from typing import Any
 import uuid
 
@@ -143,7 +143,7 @@ JOB_DEFAULTS: dict[str, Any] = {
     "kind": RECURRING,
     "estimate_minutes": None,
     "durations": [],
-    "timer": None,  # {started, by} while a timer runs (BR-TIME-02, from 0.12.0)
+    "timer": None,  # {started, by} while a timer runs (BR-TIME-02)
     "raised": None,
     # 0.9.0 (storage minor version 3)
     "lead_days": None,
@@ -153,15 +153,14 @@ JOB_DEFAULTS: dict[str, Any] = {
     "stages": [],
     "stage": 0,
     "stage_ticks": [],
-    # 0.10.0 (storage minor version 4)
+    # Added with storage minor version 4
     "stage_waits": [],  # hours before each stage is ready after the one before; [] for none
     "last_started": None,  # when the last finished round began: due dates count from it
     "last_round": None,  # the finished round's ticks and what it changed, to untick it
-    # 0.13.0: {at, reason, until} while the current stage is held, e.g. by an appliance
+    # {at, reason, until} while the current stage is held, e.g. by an appliance
     # that's still running (BR-STAGE-12). Older versions ignore it.
     "stage_hold": None,
-    # 0.16.0: what's done and to what, for the card's tiles (BR-JOB-10), and whether
-    # it's a routine (BR-UI-12). Older versions ignore them.
+    # What's done and to what, for the card's tiles (BR-JOB-10). Older versions ignore them.
     "action": None,
     "object": None,
 }
@@ -436,7 +435,7 @@ class HouseholdModel:
         materials: list[str] | None = None,
         stages: list[str] | None = None,
         action: str | None = None,
-        object: str | None = None,  # noqa: A002 - the job's object, as the user calls it
+        object: str | None = None,  # the job's object, as the user calls it
     ) -> dict[str, Any]:
         """BR-JOB-01: a named job, optionally in a room and owned. A recurring job repeats
         every N days; an ad hoc one has no interval and starts raised unless told not to
@@ -926,7 +925,7 @@ class HouseholdModel:
         return gone
 
     def next_due(self, job: dict[str, Any]) -> date | None:
-        """The skip or snooze date if there is one (BR-JOB-09), else last done plus
+        """The skip or snooze date if there is one (BR-SKIP-04), else last done plus
         every_days, or today if never done. None for jobs that aren't recurring."""
         if job.get("kind", RECURRING) != RECURRING:
             return None

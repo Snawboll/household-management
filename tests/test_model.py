@@ -135,25 +135,26 @@ def test_snapshot_sorts_by_due(model):
     assert "project" not in snap
 
 
-def test_normalise_fills_missing():
+def test_normalise_fills_missing():  # NFR-05
     data = m.normalise({"jobs": [{"id": "a", "name": "x", "every_days": 7, "last_done": None}]})
     job = data["jobs"][0]
     assert job["owner"] is None and (job["materials"], job["stages"], job["stage"], job["lead_days"]) == ([], [], 0, None)
+    assert (job["stage_waits"], job["last_started"], job["last_round"]) == ([], None, None)
+    assert (job["action"], job["object"]) == (None, None)
 
 
-# ===================================================================== 0.5.0
+# ===================================================================== kinds, estimates, rooms
 # Ad hoc jobs (BR-ADHOC), estimates (BR-TIME-01), minutes taken (BR-JOB-06), jobs by room (BR-JOB-05).
-# AT-nn are the acceptance tests in the Jobs system specification, section 11.
 
 
-def test_new_recurring_job_with_no_last_done_is_due_today(model):  # AT-01, BR-JOB-02
+def test_new_recurring_job_with_no_last_done_is_due_today(model):  # BR-JOB-02
     job = model.add_job("Mop the floors", 7)
     d = model.describe_job(job)
     assert job["kind"] == m.RECURRING and d["status"] == m.DUE
     assert d["next_due"] == "2026-12-03" and d["days_until_due"] == 0 and d["raised_days"] is None
 
 
-def test_new_adhoc_job_is_needed_with_no_due_date(model, clock):  # AT-02, BR-ADHOC-01/03/04
+def test_new_adhoc_job_is_needed_with_no_due_date(model, clock):  # BR-ADHOC-01/03/04
     job = model.add_job("Clean the windows", kind="adhoc", area_id="lounge")
     d = model.describe_job(job)
     assert job["kind"] == m.ADHOC and job["every_days"] is None
@@ -165,7 +166,7 @@ def test_new_adhoc_job_is_needed_with_no_due_date(model, clock):  # AT-02, BR-AD
     assert quiet["every_days"] is None and quiet["raised"] is None and model.status(quiet) == m.IDLE
 
 
-def test_done_on_a_raised_adhoc_job_makes_it_idle_and_keeps_it(model, events):  # AT-03, BR-ADHOC-02
+def test_done_on_a_raised_adhoc_job_makes_it_idle_and_keeps_it(model, events):  # BR-ADHOC-02
     job = model.add_job("Clean the windows", kind="adhoc")
     model.complete_job("clean the windows", by="person.alex", minutes=40)
     assert model.status(job) == m.IDLE and job["raised"] is None
@@ -176,20 +177,20 @@ def test_done_on_a_raised_adhoc_job_makes_it_idle_and_keeps_it(model, events):  
                                                  "session_id": None})
 
 
-def test_raise_job_on_an_idle_job_makes_it_needed(model, clock):  # AT-04, BR-ADHOC-02
+def test_raise_job_on_an_idle_job_makes_it_needed(model, clock):  # BR-ADHOC-02
     job = model.add_job("Clean the windows", kind="adhoc", raised=False)
     model.raise_job(job["id"])
     assert model.status(job) == m.NEEDED and job["raised"] == clock.now().isoformat()
     clock.advance(2)
     assert model.describe_job(job)["raised_days"] == 2
-    model.raise_job("Clean the windows")  # AT-33: raised again does nothing; it keeps its age
+    model.raise_job("Clean the windows")  # raised again does nothing; it keeps its age
     assert model.describe_job(job)["raised_days"] == 2
     model.add_job("Sheets", 7)
     with pytest.raises(m.HouseholdError, match="Only ad hoc"):
         model.raise_job("Sheets")
 
 
-def test_add_recurring_job_without_every_days_is_refused(model):  # AT-05
+def test_add_recurring_job_without_every_days_is_refused(model):  # BR-JOB-01
     with pytest.raises(m.HouseholdError, match=r"recurring job, so it needs how often it repeats \(every_days"):
         model.add_job("Mop the floors")
     with pytest.raises(m.HouseholdError, match="needs how often"):
@@ -199,7 +200,7 @@ def test_add_recurring_job_without_every_days_is_refused(model):  # AT-05
     assert model.jobs == []
 
 
-def test_estimate_must_be_1_to_1440_minutes(model):  # AT-07, BR-TIME-01
+def test_estimate_must_be_1_to_1440_minutes(model):  # BR-TIME-01
     for bad in (0, 1441, -5, 12.5, "soon"):
         with pytest.raises(m.HouseholdError, match="estimate"):
             model.add_job(f"Job {bad}", 7, estimate_minutes=bad)
@@ -208,7 +209,7 @@ def test_estimate_must_be_1_to_1440_minutes(model):  # AT-07, BR-TIME-01
     assert job["estimate_minutes"] == 1440
     assert model.add_job("Bins", 7, estimate_minutes=1)["estimate_minutes"] == 1
     model.update_job(job["id"], estimate_minutes=20)
-    for bad in (0, 1441):  # AT-07
+    for bad in (0, 1441):
         with pytest.raises(m.HouseholdError, match="between 1 and 1440"):
             model.update_job(job["id"], estimate_minutes=bad)
         assert job["estimate_minutes"] == 20
@@ -255,7 +256,7 @@ def test_kind_can_change_both_ways(model, clock):  # BR-JOB-07
     assert model.status(never) == m.DUE
 
 
-def test_jobs_are_grouped_by_room_then_ordered(model, clock):  # AT-06, BR-JOB-05
+def test_jobs_are_grouped_by_room_then_ordered(model, clock):  # BR-JOB-05
     old = lambda days: clock.now() - timedelta(days=days)  # noqa: E731
     # Kitchen: one of each state, added in a muddled order.
     model.add_job("Idle kitchen", kind="adhoc", area_id="kitchen", raised=False)
@@ -287,7 +288,7 @@ def test_jobs_are_grouped_by_room_then_ordered(model, clock):  # AT-06, BR-JOB-0
     assert statuses == ["due", "due", "needed", "needed", "soon", "done", "done", "idle"]
 
 
-def test_sticky_session_never_pauses_jobs_in_its_room(model):  # AT-22, BR-JOB-08
+def test_sticky_session_never_pauses_jobs_in_its_room(model):  # BR-JOB-08
     job = model.add_job("Wipe the benches", 1, area_id="kitchen")
     model.start_session(sticky=True, area_id="kitchen", room_name="Kitchen", jobs=["Wipe the benches"])
     assert model.status(job) == m.DUE
@@ -305,7 +306,7 @@ def test_normalise_makes_0_4_jobs_recurring():  # NFR-03
     assert data["sessions"] == {} and data["session_log"] == []
 
 
-# ================================================================ 0.6.0: once-off jobs
+# ================================================================ once-off jobs
 
 
 def test_once_off_job_is_needed_then_done_then_tidied_after_a_week(model, clock):  # BR-ONCE-01..03
@@ -360,7 +361,7 @@ def test_kind_changes_to_and_from_once_off(model, clock):  # BR-ONCE-04
         model.update_job("Bins", kind="sometimes")
 
 
-# ================================================================ 0.6.0: sessions
+# ================================================================ sessions
 
 
 def test_start_session_with_default_name_and_jobs(model, clock):  # BR-SES-01
@@ -402,7 +403,7 @@ def test_session_rules(model):  # BR-SES-01, BR-SES-03
     assert model.find_session("Sunday arvo")["available_minutes"] is None
 
 
-def test_tick_marks_done_untick_restores(model, clock, events):  # BR-SES-04/05, AT-09
+def test_tick_marks_done_untick_restores(model, clock, events):  # BR-SES-04/05
     job = model.add_job("Windows", kind="adhoc")
     before = {**job, "durations": list(job["durations"])}
     s = model.start_session("Sat", jobs=["Windows"])
@@ -437,7 +438,7 @@ def test_completing_a_job_elsewhere_ticks_it_in_its_session(model):  # BR-SES-04
     assert model.describe_session(s)["done"] == 1
 
 
-def test_end_session_logs_and_leaves_the_rest(model, clock, events):  # BR-SES-07/08, AT-10
+def test_end_session_logs_and_leaves_the_rest(model, clock, events):  # BR-SES-07/08
     model.add_job("Vacuum", 7, estimate_minutes=30)
     dust = model.add_job("Dust", 30)  # not a routine: not spread around the vacuuming
     s = model.start_session("Sat", 60, ["Vacuum", "Dust"])
@@ -457,7 +458,7 @@ def test_end_session_logs_and_leaves_the_rest(model, clock, events):  # BR-SES-0
     model.start_session("Sat")  # the name is free again
 
 
-def test_sessions_open_more_than_a_day_end_at_midnight(model, clock):  # BR-SES-09, AT-11
+def test_sessions_open_more_than_a_day_end_at_midnight(model, clock):  # BR-SES-09
     model.start_session("Old")
     clock.advance(1)
     model.start_session("New")
@@ -466,7 +467,7 @@ def test_sessions_open_more_than_a_day_end_at_midnight(model, clock):  # BR-SES-
     assert [s["name"] for s in model.open_sessions()] == ["New"]
 
 
-def test_removing_a_job_takes_it_out_of_its_session(model):  # BR-SES-06, AT-12
+def test_removing_a_job_takes_it_out_of_its_session(model):  # BR-SES-06
     model.add_job("Vacuum", 7)
     s = model.start_session("Sat", jobs=["Vacuum"])
     model.set_session_job("Vacuum")
@@ -503,7 +504,7 @@ def test_pick_groups_order(model, clock):  # BR-SES-02
     assert names == ["Due", "Needed", "Idle", "Done"]
 
 
-# ================================================================ 0.9.0: hooks, stages, sticky sessions
+# ================================================================ hooks, stages, sticky sessions
 # AT-nn are the acceptance tests in the Jobs system specification 0.7-draft.1, section 11.
 
 
@@ -513,20 +514,20 @@ def _due_in(model, clock, name, every, due_in_days, **kw):
     return model.add_job(name, every, last_done=last, **kw)
 
 
-def test_coming_due_fires_once_per_due_date(model, clock, events):  # AT-25, AT-26, BR-DUE-01/04/05
+def test_coming_due_fires_once_per_due_date(model, clock, events):  # BR-DUE-01/04/05, BR-MAT-02
     job = _due_in(model, clock, "Rego", 30, 8, lead_days=7, materials=["form"])
     assert model.check_coming_due() == []
     clock.advance(1)
     assert model.check_coming_due() == [job]
     e = [x for x in events if x[0] == m.EVENT_COMING_DUE]
     assert len(e) == 1 and e[0][1]["job_id"] == job["id"] and e[0][1]["days_until_due"] == 7
-    assert e[0][1]["materials"] == ["form"]  # AT-34: materials go out with it, nothing else happens
+    assert e[0][1]["materials"] == ["form"]  # materials go out with it, nothing else happens
     clock.advance(1)
-    assert model.check_coming_due() == []  # not again for the same due date (AT-26: kept in coming_due_for)
+    assert model.check_coming_due() == []  # not again for the same due date (kept in coming_due_for)
     assert job["coming_due_for"] == model.next_due(job).isoformat()
 
 
-def test_coming_due_again_after_snooze_and_never_for_adhoc(model, clock, events):  # AT-28, AT-29
+def test_coming_due_again_after_snooze_and_never_for_adhoc(model, clock, events):  # BR-DUE-05/06
     job = _due_in(model, clock, "Filter", 30, 3, lead_days=3)
     assert model.check_coming_due() == [job]
     model.snooze_job("Filter", 5)  # due in 8
@@ -539,7 +540,7 @@ def test_coming_due_again_after_snooze_and_never_for_adhoc(model, clock, events)
         model.update_job("Filter", lead_days=61)
 
 
-def test_coming_due_is_skipped_if_done_first(model, clock):  # spec 5.14
+def test_coming_due_is_skipped_if_done_first(model, clock):  # BR-DUE-05
     job = _due_in(model, clock, "Bins", 7, 5, lead_days=2)
     model.complete_job("Bins")
     clock.advance(4)
@@ -548,23 +549,23 @@ def test_coming_due_is_skipped_if_done_first(model, clock):  # spec 5.14
     assert model.check_coming_due() == [job]
 
 
-def test_skip_and_snooze(model, clock, events):  # AT-35..38, BR-SKIP
+def test_skip_and_snooze(model, clock, events):  # BR-SKIP-01..05
     job = _due_in(model, clock, "Sheets", 7, 0)
     done = job["last_done"]
     model.skip_job("Sheets")
-    assert model.describe_job(job)["days_until_due"] == 7 and job["last_done"] == done  # AT-35
+    assert model.describe_job(job)["days_until_due"] == 7 and job["last_done"] == done
     assert events[-1][0] == m.EVENT_SKIPPED and events[-1][1]["next_due"] == job["due_override"]
     late = _due_in(model, clock, "Gutters", 7, -20)
     model.skip_job("Gutters")
-    assert model.describe_job(late)["days_until_due"] == 7  # AT-36: from today
-    # AT-37 (with every 30: a weekly job's "soon" window is only 1 day, so 3 days out it's "done")
+    assert model.describe_job(late)["days_until_due"] == 7  # from today
+    # (with every 30: a weekly job's "soon" window is only 1 day, so 3 days out it's "done")
     soon = _due_in(model, clock, "Mop", 30, 0)
     model.snooze_job("Mop")
-    assert model.describe_job(soon)["days_until_due"] == 3 and model.status(soon) == m.SOON  # BR-JOB-09
+    assert model.describe_job(soon)["days_until_due"] == 3 and model.status(soon) == m.SOON  # BR-JOB-03
     model.skip_job("Mop")  # counts from the snoozed date
     assert model.describe_job(soon)["days_until_due"] == 33
     model.complete_job("Mop")
-    assert soon["due_override"] is None and model.describe_job(soon)["days_until_due"] == 30  # AT-38
+    assert soon["due_override"] is None and model.describe_job(soon)["days_until_due"] == 30
     with pytest.raises(m.HouseholdError, match="1 to 30"):
         model.snooze_job("Mop", 31)
     model.add_job("Fix gate", kind="once")
@@ -572,7 +573,7 @@ def test_skip_and_snooze(model, clock, events):  # AT-35..38, BR-SKIP
         model.skip_job("Fix gate")
 
 
-def test_stages(model, clock, events):  # AT-39..42, BR-STAGE
+def test_stages(model, clock, events):  # BR-STAGE-01..05, BR-STAGE-07, BR-MAT-01
     job = model.add_job("Dishwasher", kind="adhoc", stages="Fill, Put on, Empty")
     assert job["stages"] == ["Fill", "Put on", "Empty"]
     d = model.describe_job(job)
@@ -580,16 +581,16 @@ def test_stages(model, clock, events):  # AT-39..42, BR-STAGE
     model.complete_stage("Dishwasher", by="person.alex")
     model.complete_stage("Dishwasher")
     stage_events = [x for x in events if x[0] == m.EVENT_STAGE_DONE]
-    assert len(stage_events) == 2 and stage_events[0][1]["stage"] == "Fill"  # AT-39
+    assert len(stage_events) == 2 and stage_events[0][1]["stage"] == "Fill"
     assert model.describe_job(job)["stage_name"] == "Empty" and job["last_done"] is None
-    model.complete_stage("Dishwasher")  # AT-40: the last stage completes the job
+    model.complete_stage("Dishwasher")  # the last stage completes the job
     assert job["last_done"] and job["stage"] == 0 and job["stage_ticks"] == []
     assert events[-1][0] == m.EVENT_JOB_DONE
     model.complete_stage("Dishwasher")
-    model.complete_job("Dishwasher")  # AT-41: the whole job, whatever stage
+    model.complete_job("Dishwasher")  # the whole job, whatever stage
     assert job["stage"] == 0
     model.complete_stage("Dishwasher")
-    model.set_stages("Dishwasher", ["Load", "Run"])  # AT-42
+    model.set_stages("Dishwasher", ["Load", "Run"])
     assert (job["stages"], job["stage"], job["stage_ticks"]) == (["Load", "Run"], 0, [])
     model.set_stages("Dishwasher", [])
     assert job["stages"] == [] and model.describe_job(job)["stage_name"] is None
@@ -614,15 +615,18 @@ def test_staged_job_in_a_session_completes_whole_and_untick_restores(model):  # 
     assert job["stage"] == 1 and len(job["stage_ticks"]) == 1 and job["last_done"] is None
 
 
-def test_sticky_sessions(model, clock):  # AT-43..45, BR-SES-12..15
+def test_sticky_sessions(model, clock):  # BR-SES-09, BR-SES-12..15
     s = model.start_session(sticky=True, area_id="kitchen", room_name="Kitchen")
     assert s["name"] == "Kitchen" and s["sticky"]
     clock.advance(2)
-    assert model.end_stale_sessions() == [] and model.find_session("Kitchen")  # AT-43
-    model.add_to_session("Clean oven hood", "Kitchen")  # AT-44
+    assert model.end_stale_sessions() == [] and model.find_session("Kitchen")
+    model.add_to_session("Clean oven hood", "Kitchen")
     job = model.find_job("Clean oven hood")
     assert job["kind"] == m.ONCE and job["area_id"] == "kitchen" and job["id"] in s["job_ids"]
-    with pytest.raises(m.HouseholdError, match="already has a sticky session"):  # AT-45
+    model.add_job("Mop", 7, area_id="lounge")  # BR-SES-13: any job, from any room, can go in
+    model.add_to_session("Mop", "Kitchen")
+    assert model.find_job("Mop")["id"] in s["job_ids"]
+    with pytest.raises(m.HouseholdError, match="already has a sticky session"):
         model.start_session(sticky=True, area_id="kitchen", room_name="Kitchen")
     with pytest.raises(m.HouseholdError, match="needs a room"):
         model.start_session(sticky=True)
@@ -630,11 +634,11 @@ def test_sticky_sessions(model, clock):  # AT-43..45, BR-SES-12..15
     with pytest.raises(m.HouseholdError, match="no job called"):  # a normal session still refuses
         model.add_to_session("Nope", "Saturday")
     record = model.end_session("Kitchen")
-    assert record["sticky"] and record["area_id"] == "kitchen" and record["not_done"] == ["Clean oven hood"]
+    assert record["sticky"] and record["area_id"] == "kitchen" and record["not_done"] == ["Clean oven hood", "Mop"]
     assert model.status(job) == m.NEEDED  # stays on the list
 
 
-# ================================================================ 0.10.0: stages over days
+# ================================================================ stages over days
 
 
 def test_stage_waits_parse_and_round_trip(model):  # BR-STAGE-08
@@ -726,10 +730,10 @@ def test_due_counts_from_when_the_round_began(model, clock):  # BR-STAGE-10
     assert plain["last_started"] == plain["last_done"]
 
 
-# ================================================================ 0.12.0: the timer
+# ================================================================ the timer
 
 
-def test_timer_records_minutes(model, clock):  # AT-13, BR-TIME-02..05
+def test_timer_records_minutes(model, clock):  # BR-TIME-02..05
     job = model.add_job("Oven", 90)
     clock.t = clock.t.replace(hour=10, minute=0)
     model.start_timer("Oven", by="person.alex")
@@ -747,7 +751,7 @@ def test_timer_records_minutes(model, clock):  # AT-13, BR-TIME-02..05
     assert job["timer"] is None and len(job["durations"]) == 1
 
 
-def test_done_with_timer_running_records_it(model, clock):  # AT-15, BR-TIME-03
+def test_done_with_timer_running_records_it(model, clock):  # BR-TIME-03
     job = model.add_job("Oven", 90)
     model.start_timer("Oven")
     clock.t += timedelta(minutes=20)
@@ -780,19 +784,19 @@ def test_stale_timer_records_nothing(model, clock):  # BR-TIME-06
     assert job["durations"][-1]["minutes"] == 45 and not job["durations"][-1]["timed"]
 
 
-def test_measured_time(model, clock):  # AT-16, AT-17, BR-TIME-07
+def test_measured_time(model, clock):  # BR-TIME-07
     job = model.add_job("Oven", 90, estimate_minutes=40)
     for minutes in (20, 22):
         model.start_timer("Oven")
         clock.t += timedelta(minutes=minutes)
         model.stop_timer("Oven", complete=True)
-    assert model.describe_job(job)["measured_minutes"] is None  # AT-17: 2 runs
+    assert model.describe_job(job)["measured_minutes"] is None  # 2 runs
     model.complete_job("Oven", minutes=90)  # typed, not timed: not counted
     for minutes in (30, 25, 21):
         model.start_timer("Oven")
         clock.t += timedelta(minutes=minutes)
         model.stop_timer("Oven", complete=True)
-    assert model.describe_job(job)["measured_minutes"] == 22  # AT-16: median of 20, 22, 30, 25, 21
+    assert model.describe_job(job)["measured_minutes"] == 22  # median of 20, 22, 30, 25, 21
     assert job["estimate_minutes"] == 40  # never changed by itself
 
 
@@ -826,7 +830,7 @@ def test_a_hold_nothing_releases_lapses(model, clock):  # BR-STAGE-12
     assert not d["stage_held"] and d["stage_hold_reason"] is None
 
 
-def test_new_jobs_start_spread_out(model, clock):  # BR-JOB-02
+def test_new_jobs_start_spread_out(model, clock):  # BR-JOB-02a
     first = model.add_job("Mop", 7)
     second = model.add_job("Dust", 7)
     third = model.add_job("Windows", 30)
@@ -837,7 +841,7 @@ def test_new_jobs_start_spread_out(model, clock):  # BR-JOB-02
     assert model.add_job("Feed the cat", 1)["due_override"] == today.isoformat()
 
 
-def test_fresh_start_spreads_never_done_jobs(model, clock):  # BR-JOB-02
+def test_fresh_start_spreads_never_done_jobs(model, clock):  # BR-JOB-02a
     jobs = [model.add_job(f"Job {i}", 30) for i in range(4)]
     done = model.add_job("Done one", 30, last_done=clock.now())
     for j in jobs:

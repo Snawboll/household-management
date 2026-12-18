@@ -68,18 +68,17 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   // Jobs are grouped by room by default, in area name order, "No room" last (BR-JOB-05).
   await expect(/By room/, "loaded");
   await expect(/No room/, "no-room group");
-  // BR-UI-13: routines show only when due by default; the shower screen isn't due yet.
-  // BR-UI-16: outside the Filter panel there are only label pills; the switches are inside.
-  if (await card.locator("#body [data-action=routines-due]").count()) throw new Error("routines switch outside the Filter panel");
-  await expect(/Filter · 1/, "the routines switch counts as a filter");
+  // BR-UI-05: a new browser shows routines only when due, and the Filter button counts it;
+  // outside the Filter panel there are only the label pills. The shower screen isn't due yet.
+  if (await card.locator("#body select").count()) throw new Error("a filter list outside the Filter panel");
+  await expect(/Filter · 1/, "the Show choice counts as a filter");
   await click("[data-action=filter-toggle]");
-  await expect(/✓ Due routines only/, "routines filter on by default");
-  if (await row("Clean the shower screen").count()) throw new Error("a routine that isn't due shows with the filter on");
+  if ((await card.locator("select[data-key=show]").inputValue()) !== "routines") throw new Error("Show doesn't start on routines when due");
+  if (await row("Clean the shower screen").count()) throw new Error("a routine that isn't due shows");
   if (!(await row("Feed the cat").count())) throw new Error("a due routine is hidden");
   await shot("1f-routines-due");
-  await click("[data-action=routines-due]");
-  if (/✓ Due routines/.test(await text())) throw new Error("routines filter still ticked");
-  if (!(await row("Clean the shower screen").count())) throw new Error("routines filter didn't turn off");
+  await card.locator("select[data-key=show]").selectOption("all");
+  if (!(await row("Clean the shower screen").count())) throw new Error("Show all jobs still hides a routine");
   await click("[data-action=filter-toggle]"); // close the panel
   const heads = await card.evaluate((el) => [...el.shadowRoot.querySelectorAll("#body .ghead")].map((h) => h.querySelector(".chev-s").nextSibling.textContent.trim()));
   if (heads.slice(0, 4).join("|") !== "Bathroom|Kitchen|Main bedroom|No room") throw new Error("room groups out of order: " + heads.join("|"));
@@ -89,13 +88,13 @@ const [base, token, out, cardJs] = process.argv.slice(2);
 
   // Three lanes (BR-UI-10): the daily routine is a chip in the strip, not a row.
   const strip = await card.evaluate((el) => [...el.shadowRoot.querySelectorAll("#body .strip.routines .rt .name")].map((n) => n.textContent.trim()));
-  // From 0.16.0 every fortnight or more often, inside each room's section (BR-UI-12).
+  // Routines are the jobs labelled Routine (BR-UI-15), first in each room's section.
   if (strip.join("|") !== "Clean the shower screenS|Change the sheetsA|Feed the cat") throw new Error("routine strip: " + strip.join("|"));
   if ((await row("Feed the cat").count()) !== 1) throw new Error("a routine shows twice");
   const catSub = (await card.locator('.rt:has-text("Feed the cat") .sub').textContent()).trim();
   if (catSub !== "Due now") throw new Error(`a day late isn't overdue for a daily job (BR-DUE-07): ${catSub}`);
   await shot("1d-lanes");
-  // Action and object (BR-JOB-10): the action as a small word above the object (BR-UI-16).
+  // Action and object (BR-JOB-10): the action as a small word above the object (BR-UI-12).
   const nameOf = () => row("Clear the gutters").locator(".name").innerHTML();
   if (!/act-w">Clean<\/span>Gutters/.test(await nameOf())) throw new Error("no action word: " + (await nameOf()));
   if (await card.locator("[data-action=names-mode]").count()) throw new Error("names toggle still there");
@@ -115,7 +114,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await expect(/Collapse all/, "all open again");
   await click("[data-action=filter-toggle]");
 
-  // The 0.4.0 view is one tap away.
+  // BR-UI-03: By due date is one tap away: Due now, Coming up, Later.
   await click("[data-action=view][data-view=due]");
   await expect(/Due now/, "due view");
   await expect(/3 days overdue/, "sheets overdue: late by over a quarter of its interval (BR-DUE-07)");
@@ -222,7 +221,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await click("#dlg [data-action=close]");
 
   // Skip and snooze, and a heads-up lead time (BR-SKIP, BR-DUE).
-  // Skip, Snooze, Done and the timer are on the details, not in the editor.
+  // BR-UI-08: Skip, Snooze, Done and the timer are on the details, not in the editor.
   await openEdit("Clear the gutters");
   if (await card.locator("#dlg [data-action=skip]").count()) throw new Error("skip still in the editor");
   await card.locator("#f-lead").fill("7");
@@ -279,8 +278,6 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   if (await shown("Vacuum the couch")) throw new Error("kind filter let a recurring job through");
   if (!(await shown("Clean the windows"))) throw new Error("kind filter hid the ad hoc job");
   await shot("6-filtered");
-  await card.locator("select[data-key=status]").selectOption("done");
-  await expect(/No jobs match the filter/, "nothing matches");
   await click("[data-action=filter-clear]");
   if (!(await shown("Change the sheets"))) throw new Error("clear didn't show everything again");
   // BR-UI-14: search by name, action, object, room, owner or label, without losing focus.
@@ -291,21 +288,23 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await shot("6b-search");
   await card.locator("#q").fill("gutters clean");
   if (!(await shown("Clear the gutters"))) throw new Error("search by object and action missed the job");
+  await card.locator("#q").fill("nothing like this");
+  await expect(/No jobs match the filter/, "nothing matches");
   await card.locator("#q").fill("");
-  // To do: other jobs only when due, raised or started; routines follow their own button.
-  await click("[data-action=todo-only]");
-  if (await shown("Clear the gutters")) throw new Error("To do showed a job that isn't due");
+  // BR-UI-05: Show only what's to do.
+  await card.locator("select[data-key=show]").selectOption("todo");
+  if (await shown("Clear the gutters")) throw new Error("to do showed a job that isn't due");
+  if (!(await shown("Clean the windows"))) throw new Error("to do hid a raised job");
   await shot("6c-todo");
-  await click("[data-action=todo-only]");
-  if (!(await shown("Clear the gutters"))) throw new Error("To do didn't turn off");
-  // BR-UI-15: label chips filter in one tap, and a second tap shows everything again.
+  await card.locator("select[data-key=show]").selectOption("all");
+  if (!(await shown("Clear the gutters"))) throw new Error("Show all jobs didn't show it again");
+  // BR-UI-16: label pills filter in one tap, and a second tap shows everything again.
   await card.locator('.filters [data-action=label-filter][data-label="weekly"]').click();
   if (!(await shown("Wipe out the fridge")) || (await shown("Change the sheets"))) throw new Error("label chip filter wrong");
   await shot("6d-label-chip");
   await card.locator('.filters [data-action=label-filter][data-label="weekly"]').click();
   if (!(await shown("Change the sheets"))) throw new Error("label chip didn't clear");
-  await card.locator("select[data-key=label]").selectOption({ label: "Weekly" });
-  if (!(await shown("Wipe out the fridge")) || (await shown("Change the sheets"))) throw new Error("label filter wrong");
+  await card.locator('.filters [data-action=label-filter][data-label="weekly"]').click();
   await card.locator("select[data-key=owner]").selectOption("__none");
   if (!(await shown("Wipe out the fridge"))) throw new Error("nobody filter hid an unowned job");
 
@@ -319,8 +318,10 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   }, [base, token, config]);
   await mount({});
   await expect(/By room/, "remounted");
-  if ((await card.locator("select[data-key=label]").inputValue()) === "") throw new Error("filter not remembered");
+  if (!(await card.locator('.filters .lpick.on[data-label="weekly"]').count())) throw new Error("filter not remembered");
+  await click("[data-action=filter-toggle]");
   await click("[data-action=filter-clear]");
+  await click("[data-action=filter-toggle]");
 
   // Labels are set and changed in the editor (BR-LABEL-05).
   await openEdit("Change the sheets");
@@ -336,6 +337,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await openEdit("Wipe out the fridge");
   await click('#f-labels .lpick.on[data-label="weekly"]'); // take it off
   await save("label removed");
+  // BR-UI-04: the sessions view.
   await mount({ show: "session" });
   await expect(/No sessions open/, "no sessions");
   await click("#body [data-action=new-session]");
@@ -376,6 +378,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await shot("11-session-ended");
 
   // ------------------------------------------------ 0.6.0: one person's jobs, once-off jobs
+  // BR-UI-01: one person's card.
   await mount({ owner: "person.alex", show: "regular" });
   await expect(/Alex's jobs/, "owner title");
   await expect(/Change the sheets/, "Alex's job shown");
@@ -392,7 +395,9 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await row("Fix the gate").locator("[data-action=done]").click();
   await expect(/Done today · goes in 7 days/, "once-off done");
   await shot("12-one-persons-jobs");
+  await click("[data-action=filter-toggle]");
   if (await card.locator("select[data-key=owner]").count()) throw new Error("person filter shown on one person's tab");
+  await click("[data-action=filter-toggle]");
 
   // ------------------------------------------------ 0.9.0: room sessions (BR-SES-12..17)
   await mount({ show: "rooms" });

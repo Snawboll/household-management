@@ -7,18 +7,17 @@ from datetime import timedelta
 import json
 from pathlib import Path
 
-import pytest
-import voluptuous as vol
-
 from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
+import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_capture_events,
     async_fire_time_changed,
 )
+import voluptuous as vol
 
 from custom_components.household_management.const import DOMAIN
 
@@ -246,7 +245,7 @@ async def test_websocket_groups_jobs_by_room(hass, entry, rooms, hass_ws_client)
         ("Kitchen", ["Wipe the benches"]), ("Lounge", ["Clean the windows"]), (None, ["Gutters"])]
 
 
-async def test_deleting_an_area_moves_its_jobs_to_no_room(hass, entry, rooms):  # spec 5.7
+async def test_deleting_an_area_moves_its_jobs_to_no_room(hass, entry, rooms):  # BR-JOB-04
     await call(hass, "add_job", name="Wipe the benches", every_days=1, room="Kitchen")
     await hass.async_block_till_done()
     ar.async_get(hass).async_delete(rooms["Kitchen"])
@@ -258,7 +257,7 @@ async def test_deleting_an_area_moves_its_jobs_to_no_room(hass, entry, rooms):  
 # ================================================================ 0.6.0: sessions and once-off jobs
 
 
-async def test_session_entities_actions_and_end(hass, sydney, entry, rooms, people):  # BR-SES-01..08
+async def test_session_entities_actions_and_end(hass, sydney, entry, rooms, people):  # BR-SES-01..08, BR-SES-10/11
     await call(hass, "add_job", name="Vacuum", every_days=7, room="Lounge", estimate_minutes=30)
     await call(hass, "add_job", name="Dust", every_days=30, room="Lounge")
     r = await call(hass, "start_session", response=True, jobs=["Vacuum", "Dust"], available_minutes=60,
@@ -416,7 +415,7 @@ async def test_0_6_0_room_projects_become_jobs_and_a_sticky_session(hass, hass_s
     assert saved["data"]["legacy_rooms"]["project"] == old["project"]
 
 
-async def test_labels_through_actions_and_on_events(hass, sydney, entry, rooms, people):  # BR-LABEL, AT-30..32
+async def test_labels_through_actions_and_on_events(hass, sydney, entry, rooms, people):  # BR-LABEL-01..03, BR-LABEL-05, BR-MAT-03
     r = await call(hass, "add_job", response=True, name="Water the plants", every_days=3, room="Lounge",
                    labels="Garden, Weekly", materials="Plant food, Watering can")
     await hass.async_block_till_done()
@@ -464,7 +463,7 @@ async def test_labels_through_actions_and_on_events(hass, sydney, entry, rooms, 
     assert hass.states.get("sensor.dust").attributes["labels"] == ["cleaner"]
 
 
-async def test_coming_due_fires_once_with_labels(hass, sydney, entry, freezer):  # BR-DUE, AT-27
+async def test_coming_due_fires_once_with_labels(hass, sydney, entry, freezer):  # BR-DUE-02/04, BR-MAT-02
     events = async_capture_events(hass, f"{DOMAIN}_job_coming_due")
     await call(hass, "add_job", name="Pay the rates", every_days=90, lead_days=7, labels="bills",
                last_done="2026-09-10T09:00:00+10:00", materials=["Card"])
@@ -482,7 +481,7 @@ async def test_coming_due_fires_once_with_labels(hass, sydney, entry, freezer): 
     assert len(events) == 1
 
 
-async def test_skip_and_snooze_through_actions(hass, sydney, entry):  # BR-SKIP, AT-35..38
+async def test_skip_and_snooze_through_actions(hass, sydney, entry):  # BR-SKIP-01..05
     await call(hass, "add_job", name="Clean the filter", every_days=30, last_done="2026-11-01T09:00:00+11:00")
     await hass.async_block_till_done()
     skipped = async_capture_events(hass, f"{DOMAIN}_job_skipped")
@@ -503,7 +502,7 @@ async def test_skip_and_snooze_through_actions(hass, sydney, entry):  # BR-SKIP,
     assert hass.states.get("sensor.clean_the_filter").attributes["due_override"] is None
 
 
-async def test_stages_through_button_and_actions(hass, sydney, entry, people):  # BR-STAGE, AT-39..42
+async def test_stages_through_button_and_actions(hass, sydney, entry, people):  # BR-STAGE-01..05, BR-STAGE-07
     await call(hass, "add_job", name="Washing", every_days=3, stages=["Fill", "Put on", "Empty"])
     await hass.async_block_till_done()
     attrs = hass.states.get("sensor.washing").attributes
@@ -661,7 +660,7 @@ async def test_routine_is_a_label(hass, sydney, entry):  # BR-UI-15
     assert hass.states.get("sensor.clean_the_oven").attributes["routine"] is False
 
 
-async def test_timer_actions(hass, sydney, entry, people):  # BR-TIME, AT-14
+async def test_timer_actions(hass, sydney, entry, people):  # BR-TIME-02/03/04
     """Start, stop and cancel through actions; the timer is stored, so it survives a reload."""
     await call(hass, "add_job", name="Oven", every_days=90)
     await hass.services.async_call(DOMAIN, "start_timer", {"job": "Oven"}, blocking=True,
@@ -669,7 +668,7 @@ async def test_timer_actions(hass, sydney, entry, people):  # BR-TIME, AT-14
     await hass.async_block_till_done()
     attrs = hass.states.get("sensor.oven").attributes
     assert attrs["timer_started"] and attrs["timer_by"] == "person.sam" and attrs["measured_minutes"] is None
-    assert await hass.config_entries.async_reload(entry.entry_id)  # AT-14
+    assert await hass.config_entries.async_reload(entry.entry_id)  # BR-TIME-02: survives a reload
     await hass.async_block_till_done()
     assert hass.states.get("sensor.oven").attributes["timer_started"] == attrs["timer_started"]
     reply = await hass.services.async_call(DOMAIN, "stop_timer", {"job": "Oven", "complete": True},

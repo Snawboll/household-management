@@ -14,10 +14,9 @@ from pathlib import Path
 import shutil
 import subprocess
 
-import pytest
-
 from homeassistant.helpers import area_registry as ar, label_registry as lr
 from homeassistant.util import dt as dt_util
+import pytest
 
 from custom_components.household_management.const import DOMAIN
 

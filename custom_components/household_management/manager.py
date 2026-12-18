@@ -264,9 +264,9 @@ class HouseholdManager:
         if device:
             labels |= device.labels
         ent_reg = er.async_get(self.hass)
-        if entity_id := ent_reg.async_get_entity_id("sensor", DOMAIN, f"{self.entry_id}_job_{job_id}_status"):
-            if entry := ent_reg.async_get(entity_id):
-                labels |= entry.labels
+        entity_id = ent_reg.async_get_entity_id("sensor", DOMAIN, f"{self.entry_id}_job_{job_id}_status")
+        if entity_id and (entry := ent_reg.async_get(entity_id)):
+            labels |= entry.labels
         return sorted(labels)
 
     @callback
@@ -348,7 +348,7 @@ class HouseholdManager:
             if domain == DOMAIN and ident.startswith(prefix):
                 job = self.model.find_job(ident[len(prefix):])
                 if job and job.get("area_id") != device.area_id:
-                    self.run(lambda m: m.update_job(job["id"], area_id=device.area_id))
+                    self.run(lambda m, job_id=job["id"], area_id=device.area_id: m.update_job(job_id, area_id=area_id))
                 return
 
     @callback

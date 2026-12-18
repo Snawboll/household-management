@@ -24,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.19.0";
+const VERSION = "0.20.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -33,8 +33,6 @@ const VIEW_KEY = "household-management-card:view"; // "rooms" (default) or "due"
 // BR-UI-12: how a job with an action and object is named on its tile, per browser:
 // "icon" (the action's icon, then the object), "word" (the action small above the
 // object) or "full" (the job's full name).
-const ROUTINES_KEY = "household-management-card:routines";
-const TODO_KEY = "household-management-card:todo";
 // BR-JOB-10: each action's icon (Material Design Icons, as HA has them) and an emoji
 // for outside HA.
 const ACTIONS = {
@@ -50,10 +48,8 @@ const ACTIONS = {
 const FILTER_KEY = "household-management-card:filter"; // BR-UI-05: per browser, per owner tab
 const NONE = "__none"; // filter value: no owner / no room
 const COLLAPSE_KEY = "household-management-card:collapsed"; // BR-UI-09: per browser, per owner tab
-const STATUS_FILTER = [["todo", "To do"], ["progress", "In progress"], ["soon", "Coming up"], ["done", "Done"], ["idle", "Not needed"]];
+// To do: due (or overdue), in progress, or needed (raised ad hoc, open once-off).
 const todo = (j) => j.status === "due" || j.status === "needed" || j.status === "in_progress";
-const statusMatch = { todo, progress: (j) => j.status === "in_progress", soon: (j) => j.status === "soon",
-  done: (j) => j.status === "done", idle: (j) => j.status === "idle" };
 // BR-STAGE-08/09: "Put on (2 of 3)", "Empty next (3 of 3)" once started, or "Oil ready tomorrow".
 // BR-STAGE-12: a held stage ("Dishwasher running · ready about 9:30pm") waits too.
 const waiting = (j) => !!j.stage_held || (!!j.stage_ready_at && new Date(j.stage_ready_at) > new Date());
@@ -83,7 +79,7 @@ const elapsed = (iso) => {
   return m < 1 ? "<1 min" : durText(m);
 };
 const waitText = (h) => (h % 24 === 0 ? `+${h / 24}d` : `+${h}h`);
-// Stages as typed in the edit sheet: "Oil +1d" for a stage that waits.
+// Stages as typed in the editor: "Oil +1d" for a stage that waits.
 const stageLines = (j) => (j?.stages || []).map((n, i) => (j.stage_waits?.[i] ? `${n} ${waitText(j.stage_waits[i])}` : n));
 const matText = (j) => (j.materials?.length ? `<div class="note">🧺 ${esc(j.materials.join(", "))}</div>` : "");
 
@@ -102,9 +98,6 @@ const ago = (days) =>
   days === null || days === undefined ? "" : days <= 0 ? "today" : days === 1 ? "yesterday" : days < 14 ? `${days} days ago`
     : days < 60 ? `${Math.round(days / 7)} weeks ago` : days < 730 ? `${Math.round(days / 30)} months ago` : `${Math.round(days / 365)} years ago`;
 const daysSince = (iso) => (iso ? Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86400000)) : null);
-const lastDone = (t) => (t.last_done ? `Last done ${ago(t.days_since_done ?? daysSince(t.last_done))}` : "Never done");
-// A note shown under a name: first line only, the full note is in the edit sheet.
-const noteLine = (n) => (n ? `<div class="note">📝 ${esc(String(n).split("\n")[0])}</div>` : "");
 // BR-ADHOC-04: how long ago an ad hoc job was raised, always in days.
 const raisedText = (d) => (d === null || d === undefined ? "Needed" : d <= 0 ? "Raised today" : d === 1 ? "Raised yesterday" : `Raised ${d} days ago`);
 // BR-ONCE-02: a once-off job reads from when it was added.
@@ -114,6 +107,40 @@ const KIND_LABEL = { recurring: "Recurring", adhoc: "Ad hoc", once: "Once-off" }
 const durText = (m) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`);
 const estText = (m) => (!m ? "" : `~${durText(m)}`);
 const everyText = (n) => (n === 1 ? "Daily" : n === 7 ? "Weekly" : n === 14 ? "Fortnightly" : n % 7 === 0 ? `Every ${n / 7} weeks` : `Every ${n} days`);
+
+// ------------------------------------------------ which jobs show (BR-UI-05, BR-UI-10)
+// Pure functions, tested on their own by tests/e2e/logic.js through the card's `logic`.
+
+// The Show choice in the Filter panel (BR-UI-05). New browsers start on "routines".
+const SHOW_OPTIONS = [["all", "Show all jobs"], ["routines", "Show all, but routines only when due"], ["todo", "Show only what's to do"]];
+const DEFAULT_SHOW = "routines";
+// Shown when only what's due is shown: to do, or done today, so a tick stays in view until tomorrow.
+const dueOrDoneToday = (j) => todo(j) || doneToday(j);
+
+// The Filter panel's lists, the label pills and the search box. `names` turns ids into
+// names for the search: { area(id), person(id), label(id) }.
+function matchesFilter(j, f, text, names) {
+  if (f.owner && (f.owner === NONE ? j.owner : j.owner !== f.owner)) return false;
+  if (f.room && (f.room === NONE ? j.area_id : j.area_id !== f.room)) return false;
+  if (f.kind && j.kind !== f.kind) return false;
+  if (f.label && !(j.labels || []).includes(f.label)) return false;
+  // Every word typed must appear in the name, action, object, room, owner or a label.
+  const words = (text || "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = [j.name, j.action, j.object, names.area(j.area_id), names.person(j.owner), ...(j.labels || []).map(names.label)]
+    .filter(Boolean).join(" ").toLowerCase();
+  return words.every((w) => hay.includes(w));
+}
+
+// Split what passes the filter into the three lanes (BR-UI-10), after the Show choice.
+function laneJobs(jobs, show) {
+  const shown = jobs.filter((j) => (show === "todo" || (show === "routines" && j.routine) ? dueOrDoneToday(j) : true));
+  return {
+    routines: shown.filter((j) => j.routine),
+    projects: shown.filter((j) => !j.routine && j.stage_count),
+    rest: shown.filter((j) => !j.routine && !j.stage_count),
+  };
+}
 
 const STYLE = `
   :host { display: block; }
@@ -196,7 +223,6 @@ const STYLE = `
   .dlg .pair { display: flex; gap: 8px; }
   .dlg .pair > * { flex: 1; }
   .dlg .li { padding: 6px 2px; border-bottom: 1px solid var(--divider-color); }
-  .dlg .li.nd { color: var(--secondary-text-color); }
   .dlg .li.click { cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
   /* Job details (BR-UI-07): theme colours only, so it matches the rest of the dashboard. */
   .det-head { display: flex; align-items: flex-start; gap: 10px; }
@@ -271,7 +297,6 @@ const STYLE = `
   .timer .t { flex: 1; font-weight: 600; color: var(--primary-color); font-variant-numeric: tabular-nums; }
   .timer.stale { background: color-mix(in srgb, var(--warning-color, #f59e0b) 14%, transparent); }
   .timer.stale .t { color: var(--warning-color, #f59e0b); font-weight: 500; }
-  .tag.run { background: color-mix(in srgb, var(--primary-color) 15%, transparent); color: var(--primary-color); }
   .linkbtn { color: var(--primary-color); font-size: .85em; padding: 6px 0; text-decoration: underline; }
   .notes { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px 14px; border-radius: 12px; font-size: .92em; line-height: 1.45;
     background: color-mix(in srgb, var(--secondary-background-color) 70%, transparent); color: var(--primary-text-color); border-left: 3px solid var(--divider-color); }
@@ -279,16 +304,13 @@ const STYLE = `
   .dlg .li .when { margin-left: auto; font-size: .8em; color: var(--secondary-text-color); white-space: nowrap; }
   textarea { min-height: 72px; resize: vertical; line-height: 1.35; }
   .note { font-size: .8em; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
-  .err { color: var(--error-color, #db4437); font-size: .88em; margin-top: 8px; }
   .box { width: 32px; height: 32px; border-radius: 8px; border: 2px solid var(--divider-color); display: grid; place-items: center; flex: none; background: var(--card-background-color, #fff); }
   .box.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
-  .chev { font-size: 1.4em; color: var(--secondary-text-color); padding: 0 6px; }
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #323232; color: #fff; padding: 12px 16px; border-radius: 8px; z-index: 20; max-width: 90vw; }
   .toast[hidden] { display: none; }
   .box[disabled] { opacity: .35; cursor: default; }
   .fits { color: var(--success-color, #43a047); }
   .over { color: var(--error-color, #db4437); }
-  .tag { font-size: .75em; padding: 1px 8px; border-radius: 999px; background: var(--secondary-background-color); color: var(--secondary-text-color); margin-left: 6px; vertical-align: middle; white-space: nowrap; font-weight: 500; }
   .rt .done-name, .row .main .done-name { text-decoration: line-through; opacity: .6; }
   .filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 8px 0; }
   .filters .btn { flex: none; }
@@ -303,23 +325,12 @@ class HouseholdManagementCard extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     this._data = null;
-    this._showAll = false;
     this._filter = {};
     this._collapsed = new Set();
     try {
       this._view = localStorage.getItem(VIEW_KEY) === "due" ? "due" : "rooms";
     } catch (_e) {
       this._view = "rooms";
-    }
-    try {
-      this._routinesDue = localStorage.getItem(ROUTINES_KEY) !== "all";
-    } catch (_e) {
-      this._routinesDue = true;
-    }
-    try {
-      this._todoOnly = localStorage.getItem(TODO_KEY) === "on";
-    } catch (_e) {
-      this._todoOnly = false;
     }
     this._text = "";
   }
@@ -328,18 +339,26 @@ class HouseholdManagementCard extends HTMLElement {
     return {};
   }
 
+  // The pure rules above, for tests.
+  static get logic() {
+    return { matchesFilter, laneJobs, todo, doneToday, SHOW_OPTIONS, DEFAULT_SHOW };
+  }
+
   setConfig(config) {
     this._config = config || {};
     try {
       this._filter = JSON.parse(localStorage.getItem(this._filterKey()) || "{}") || {};
-      this._showFilter = Object.values(this._filter).some(Boolean);
     } catch (_e) {
       this._filter = {};
     }
+    delete this._filter.status; // a filter stored before Show replaced the Status list
+    if (!SHOW_OPTIONS.some(([v]) => v === this._filter.show)) this._filter.show = DEFAULT_SHOW;
+    this._showFilter = false;
     try {
-      this._collapsed = new Set(JSON.parse(localStorage.getItem(this._collapseKey()) || "[]"));
+      // "Later" in the due-date view starts folded.
+      this._collapsed = new Set(JSON.parse(localStorage.getItem(this._collapseKey()) || '["due:later"]'));
     } catch (_e) {
-      this._collapsed = new Set();
+      this._collapsed = new Set(["due:later"]);
     }
   }
 
@@ -514,70 +533,48 @@ class HouseholdManagementCard extends HTMLElement {
   }
 
   _jobs() {
-    return this._data.jobs.filter((j) => this._mine(j) && this._passes(j));
-  }
-
-  _passes(j) {
-    // BR-UI-05: the filter bar. Each field set narrows the list; all empty shows all.
-    const f = this._filter;
-    if (f.owner && (f.owner === NONE ? j.owner : j.owner !== f.owner)) return false;
-    if (f.room && (f.room === NONE ? j.area_id : j.area_id !== f.room)) return false;
-    if (f.status && !statusMatch[f.status]?.(j)) return false;
-    if (f.kind && j.kind !== f.kind) return false;
-    if (f.label && !(j.labels || []).includes(f.label)) return false;
-    // BR-UI-14: every word typed must appear in the name, action, object, room, owner or a label.
-    const words = this._text.toLowerCase().split(/\s+/).filter(Boolean);
-    if (words.length) {
-      const d = this._data;
-      const hay = [j.name, j.action, j.object,
-        d.areas.find((a) => a.area_id === j.area_id)?.name,
-        j.owner ? this._person(j.owner)?.name : "",
-        ...(j.labels || []).map((id) => (d.labels || []).find((l) => l.label_id === id)?.name)]
-        .filter(Boolean).join(" ").toLowerCase();
-      if (!words.every((w) => hay.includes(w))) return false;
-    }
-    return true;
+    const d = this._data;
+    const names = {
+      area: (id) => d.areas.find((a) => a.area_id === id)?.name,
+      person: (id) => (id ? this._person(id)?.name : ""),
+      label: (id) => (d.labels || []).find((l) => l.label_id === id)?.name,
+    };
+    return d.jobs.filter((j) => this._mine(j) && matchesFilter(j, this._filter, this._text, names));
   }
 
   _filterBar() {
+    // BR-UI-05: the search box is above; here the Filter button and the label pills, and
+    // inside the Filter panel the Show choice, person, room and kind, and Collapse all.
     const d = this._data;
     const f = this._filter;
-    const sel = (key, label, options) => `<select data-change="filter" data-key="${key}" aria-label="${label}" class="${f[key] ? "set" : ""}">
-        <option value="">${label}: any</option>${options.map(([v, l]) => `<option value="${esc(v)}" ${f[key] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
-    // BR-UI-16: only the label pills sit outside the Filter panel; the rest is inside it.
-    // The count includes the two routine/to-do switches, so nothing hides unnoticed.
-    const n = Object.values(f).filter(Boolean).length + (this._routinesDue ? 1 : 0) + (this._todoOnly ? 1 : 0);
+    const sel = (key, label, options, any = true) => `<select data-change="filter" data-key="${key}" aria-label="${label}" class="${f[key] && (any || f[key] !== "all") ? "set" : ""}">
+        ${any ? `<option value="">${label}: any</option>` : ""}${options.map(([v, l]) => `<option value="${esc(v)}" ${f[key] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+    // The count includes the Show choice unless it's "all", so nothing is hidden unnoticed.
+    const n = ["owner", "room", "kind", "label"].filter((k) => f[k]).length + (f.show !== "all" ? 1 : 0);
     let html = `<div class="filters" role="group" aria-label="Filter jobs">
       <button class="btn small ${n ? "primary" : ""}" data-action="filter-toggle" aria-expanded="${!!this._showFilter}">Filter${n ? ` · ${n}` : ""} ${this._showFilter ? "▴" : "▾"}</button>`;
-    // BR-UI-15: the labels on any job, one tap to show only that label's jobs (tap again for all).
-    if ((d.labels || []).length) {
-      html += d.labels.map((l) =>
-        this._labelChip(l.label_id, f.label === l.label_id).replace('<button type="button" class="lchip', '<button type="button" data-action="label-filter" class="lchip')).join("");
+    // Label pills: one tap shows only that label's jobs, a second tap shows all again.
+    for (const l of d.labels || []) {
+      html += this._labelChip(l.label_id, f.label === l.label_id).replace('<button type="button" class="lchip', '<button type="button" data-action="label-filter" class="lchip');
     }
     if (!this._showFilter) return html + `</div>`;
-    html += `<div class="fpanel">`;
-    if (n) html += `<button class="btn small" data-action="filter-clear">Clear all</button>`;
-    // BR-UI-13: routines show only when due (and once ticked today), unless turned off.
-    html += `<button class="btn small ${this._routinesDue ? "primary" : ""}" data-action="routines-due" aria-pressed="${this._routinesDue}" title="Hide routines until they're due">${this._routinesDue ? "✓ " : ""}Due routines only</button>`;
-    // BR-UI-14: To do narrows the other jobs to what needs doing: due, in progress, raised.
-    html += `<button class="btn small ${this._todoOnly ? "primary" : ""}" data-action="todo-only" aria-pressed="${this._todoOnly}" title="Hide other jobs until they're due or raised">${this._todoOnly ? "✓ " : ""}To-do jobs only</button>`;
-    html += `<button class="btn small" data-action="collapse-all">Collapse all</button></div>`;
     // The selects sit in their own box, kept across redraws (see _render): replacing a
     // select while Android's picker is still on screen jumps the picker to the top of the page.
     const plain = (key, label, options) => key + label + options.map(([v, l]) => v + "\u0000" + l).join("\u0001");
     const parts = [];
-    const add = (key, label, options) => {
+    const add = (key, label, options, any = true) => {
       parts.push(plain(key, label, options));
-      return sel(key, label, options);
+      return sel(key, label, options, any);
     };
     html += `<span class="fsel" style="display:contents">`;
+    html += add("show", "Show", SHOW_OPTIONS, false);
     if (!this._owner()) html += add("owner", "Person", [...d.people.map((p) => [p.entity_id, p.name]), [NONE, "Nobody"]]);
     html += add("room", "Room", [...d.areas.map((a) => [a.area_id, a.name]), [NONE, "No room"]]);
-    html += add("status", "Status", STATUS_FILTER);
     html += add("kind", "Kind", Object.entries(KIND_LABEL));
-    if ((d.labels || []).length) html += add("label", "Label", d.labels.map((l) => [l.label_id, l.name]));
     this._selShape = parts.join("\u0002");
-    return html + `</span></div>`;
+    html += `</span><div class="fpanel">`;
+    if (n) html += `<button class="btn small" data-action="filter-clear">Clear all</button>`;
+    return html + `<button class="btn small" data-action="collapse-all">Collapse all</button></div></div>`;
   }
 
   _title(show) {
@@ -617,13 +614,9 @@ class HouseholdManagementCard extends HTMLElement {
         html += `<div class="fresh"><span>${d.fresh_start_count} jobs you haven't done yet are all due now.</span>
           <button class="btn primary" data-action="fresh-start" title="Spread them across their first interval, on the quietest days">Spread them out</button></div>`;
       }
-      // BR-UI-10/15: three lanes: routines (jobs labelled Routine) as a tick strip,
-      // then the regular jobs, then staged projects.
-      const allRoutines = jobs.filter((j) => j.routine);
-      const routines = this._routinesDue ? allRoutines.filter((j) => todo(j) || doneToday(j)) : allRoutines;
-      const others = jobs.filter((j) => !j.routine && (!this._todoOnly || todo(j)));
-      const projects = others.filter((j) => j.stage_count);
-      const rest = others.filter((j) => !j.stage_count);
+      // BR-UI-10: three lanes: routines (jobs labelled Routine), the other jobs, and
+      // projects (staged jobs that aren't routines), after the Show choice.
+      const { routines, projects, rest } = laneJobs(jobs, this._filter.show);
       if (!jobs.length) html += `<div class="empty">No jobs match the filter.</div>`;
       else if (!routines.length && !rest.length && !projects.length) html += `<div class="empty">Nothing to do here. Nice.</div>`;
       // BR-UI-12: by room, each room's routines are a row at the top of its section;
@@ -658,7 +651,7 @@ class HouseholdManagementCard extends HTMLElement {
       for (const s of oldSel.querySelectorAll("select")) {
         const want = this._filter[s.dataset.key] || "";
         if (s.value !== want) s.value = want;
-        s.classList.toggle("set", !!want);
+        s.classList.toggle("set", !!want && want !== "all");
       }
     }
     this._shownShape = html.includes('<span class="fsel"') ? this._selShape : null;
@@ -723,10 +716,7 @@ class HouseholdManagementCard extends HTMLElement {
     let html = this._head("due:now", "Due now", due.length);
     if (!this._collapsed.has("due:now")) html += due.length ? this._tiles(due) : `<div class="empty">Nothing due. Nice.</div>`;
     if (soon.length) html += this._head("due:soon", "Coming up", soon.length) + (this._collapsed.has("due:soon") ? "" : this._tiles(soon));
-    if (later.length) {
-      html += `<div class="ghead click" data-action="toggle-all">${this._showAll ? "▾" : "▸"} Later<span class="count">${later.length}</span></div>`;
-      if (this._showAll) html += this._tiles(later);
-    }
+    if (later.length) html += this._head("due:later", "Later", later.length) + (this._collapsed.has("due:later") ? "" : this._tiles(later));
     return html;
   }
 
@@ -958,31 +948,10 @@ class HouseholdManagementCard extends HTMLElement {
     const id = el.dataset.id;
     const v = (sel) => this.shadowRoot.querySelector(sel)?.value?.trim() ?? "";
     switch (action) {
-      case "toggle-all":
-        this._showAll = !this._showAll;
-        return this._render();
-      case "routines-due": {
-        this._routinesDue = !this._routinesDue;
-        try {
-          localStorage.setItem(ROUTINES_KEY, this._routinesDue ? "due" : "all");
-        } catch (_e) {
-          // storage blocked: it lasts until the page reloads
-        }
-        return this._render();
-      }
       case "label-filter":
         this._filter = { ...this._filter, label: this._filter.label === el.dataset.label ? undefined : el.dataset.label };
         this._saveFilter();
         return this._render();
-      case "todo-only": {
-        this._todoOnly = !this._todoOnly;
-        try {
-          localStorage.setItem(TODO_KEY, this._todoOnly ? "on" : "off");
-        } catch (_e) {
-          // storage blocked: it lasts until the page reloads
-        }
-        return this._render();
-      }
       case "view":
         this._view = el.dataset.view === "due" ? "due" : "rooms";
         try {
@@ -1158,16 +1127,8 @@ class HouseholdManagementCard extends HTMLElement {
         this._showFilter = !this._showFilter;
         return this._render();
       case "filter-clear":
-        this._filter = {};
+        this._filter = { show: "all" };
         this._saveFilter();
-        this._routinesDue = false;
-        this._todoOnly = false;
-        try {
-          localStorage.setItem(ROUTINES_KEY, "all");
-          localStorage.setItem(TODO_KEY, "off");
-        } catch (_e) {
-          // storage blocked: it lasts until the page reloads
-        }
         return this._render();
       case "skip":
       case "snooze": {
