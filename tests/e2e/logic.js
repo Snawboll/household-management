@@ -57,6 +57,15 @@ const [cardJs] = process.argv.slice(2);
     check("BR-UI-05 kind", () => eq(pass({ kind: "adhoc" }), ["Vacuum the couch"]));
     check("BR-UI-05 label pill", () => eq(pass({ label: "cleaner" }), ["Clean the oven"]));
     check("BR-UI-05 fields combine", () => eq(pass({ label: "cleaner", room: "lounge" }), []));
+    // BR-JOB-11: who's doing it next time counts as the person, ahead of the owner.
+    check("BR-JOB-11 the next-time person is who the job belongs to", () => {
+      const c = job({ name: "Mop", owner: "person.alex", assignee: "person.sam" });
+      eq(L.who(c), "person.sam");
+      eq(L.who(job({ owner: "person.alex" })), "person.alex");
+      eq(L.matchesFilter(c, { owner: "person.sam" }, "", names), true);
+      eq(L.matchesFilter(c, { owner: "person.alex" }, "", names), false);
+      eq(L.matchesFilter(c, { owner: "__none" }, "", names), false);
+    });
 
     // Search (BR-UI-05): every word, anywhere in name, action, object, room, owner or label.
     check("BR-UI-05 search by name, any case", () => eq(pass({}, "OVEN"), ["Clean the oven"]));

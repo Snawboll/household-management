@@ -24,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.20.0";
+const VERSION = "0.21.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -116,18 +116,22 @@ const SHOW_OPTIONS = [["all", "Show all jobs"], ["routines", "Show all, but rout
 const DEFAULT_SHOW = "routines";
 // Shown when only what's due is shown: to do, or done today, so a tick stays in view until tomorrow.
 const dueOrDoneToday = (j) => todo(j) || doneToday(j);
+// Whose job it is now: who's doing it next time if set, else its owner (BR-JOB-11).
+const who = (j) => j.assignee || j.owner || null;
+// Today as YYYY-MM-DD, local time.
+const todayIso = () => { const t = new Date(); return new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 
 // The Filter panel's lists, the label pills and the search box. `names` turns ids into
 // names for the search: { area(id), person(id), label(id) }.
 function matchesFilter(j, f, text, names) {
-  if (f.owner && (f.owner === NONE ? j.owner : j.owner !== f.owner)) return false;
+  if (f.owner && (f.owner === NONE ? who(j) : who(j) !== f.owner)) return false;
   if (f.room && (f.room === NONE ? j.area_id : j.area_id !== f.room)) return false;
   if (f.kind && j.kind !== f.kind) return false;
   if (f.label && !(j.labels || []).includes(f.label)) return false;
   // Every word typed must appear in the name, action, object, room, owner or a label.
   const words = (text || "").toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
-  const hay = [j.name, j.action, j.object, names.area(j.area_id), names.person(j.owner), ...(j.labels || []).map(names.label)]
+  const hay = [j.name, j.action, j.object, names.area(j.area_id), names.person(j.owner), names.person(j.assignee), ...(j.labels || []).map(names.label)]
     .filter(Boolean).join(" ").toLowerCase();
   return words.every((w) => hay.includes(w));
 }
@@ -249,6 +253,14 @@ const STYLE = `
   .rt .name { font-weight: 500; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.25; overflow-wrap: anywhere; }
   .rt .sub { font-size: .85em; color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rt .tick { width: 36px; height: 36px; flex: none; }
+  .rt .tick.add { color: var(--primary-color); border-color: var(--primary-color); font-weight: 700; }
+  .rt .tick.in-other { opacity: .35; }
+  .pickbar { position: sticky; top: calc(var(--header-height, 0px) + 8px); z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin: 0 8px 8px; padding: 8px 8px 8px 14px; border-radius: 12px; background: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .pickbar .btn { background: var(--card-background-color, #fff); color: var(--primary-text-color); }
+  .acts .pick-line { align-items: center; }
+  .acts .pick-line .lbl { font-size: .85em; color: var(--secondary-text-color); margin-right: 4px; }
+  .acts .pick-line .btn { flex: 0 1 auto; min-width: 0; }
   .rt .act-w { display: block; font-size: .7em; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--primary-color); line-height: 1.3; }
   .sublane { display: flex; align-items: center; gap: 4px; margin: 8px 0 4px; font-size: .8em; font-weight: 700; letter-spacing: .04em; color: var(--secondary-text-color); }
   .sublane ha-icon { --mdc-icon-size: 16px; }
@@ -341,7 +353,7 @@ class HouseholdManagementCard extends HTMLElement {
 
   // The pure rules above, for tests.
   static get logic() {
-    return { matchesFilter, laneJobs, todo, doneToday, SHOW_OPTIONS, DEFAULT_SHOW };
+    return { matchesFilter, laneJobs, todo, doneToday, who, SHOW_OPTIONS, DEFAULT_SHOW };
   }
 
   setConfig(config) {
@@ -527,9 +539,10 @@ class HouseholdManagementCard extends HTMLElement {
   }
 
   _mine(j) {
-    // The per-person filter: `owner` and, with include_unowned, jobs nobody owns.
+    // The per-person filter: that person's jobs (BR-JOB-11: who's doing it next time
+    // counts first) and, with include_unowned, jobs nobody has.
     const owner = this._owner();
-    return !owner || j.owner === owner || (!!this._config?.include_unowned && !j.owner);
+    return !owner || who(j) === owner || (!!this._config?.include_unowned && !who(j));
   }
 
   _jobs() {
@@ -588,12 +601,18 @@ class HouseholdManagementCard extends HTMLElement {
     const d = this._data;
     if (!d) return;
     const show = this._config?.show || "all";
-    const regular = show === "all" || show === "regular";
-    const sessions = show === "session" || show === "rooms" || (show === "all" && (d.sessions || []).length > 0);
+    // BR-UI-04: adding jobs to a session from the list shows the list, whatever the card shows.
+    const picking = this._picking();
+    const regular = !!picking || show === "all" || show === "regular";
+    const sessions = !picking && (show === "session" || show === "rooms" || (show === "all" && (d.sessions || []).length > 0));
     this.shadowRoot.getElementById("title").textContent = this._title(show);
     this.shadowRoot.getElementById("new-job").hidden = !regular;
     this.shadowRoot.getElementById("new-session").hidden = show !== "session" && show !== "rooms";
     let html = "";
+    if (picking) {
+      html += `<div class="pickbar"><span>Adding to <b>${esc(picking.name)}</b> · ${plural(picking.total, "job")}</span>
+        <button class="btn small" data-action="list-pick-done">Done</button></div>`;
+    }
     if (sessions) html += this._sessionsBlock(show);
     const mine = regular ? this._data.jobs.filter((j) => this._mine(j)) : [];
     const jobs = regular ? this._jobs() : [];
@@ -708,11 +727,11 @@ class HouseholdManagementCard extends HTMLElement {
     // The 0.4.0 view. Needed ad hoc and once-off jobs count as due now; idle and
     // done ones sit under Later.
     const jobs = list; // already in order: due, needed, soon, the rest, idle, done once-off
-    const adhoc = (j) => j.kind !== "recurring";
-    const started = (j) => j.status === "in_progress"; // BR-STAGE-09: with what's due, however far off
-    const due = jobs.filter((j) => started(j) || (adhoc(j) ? j.status === "needed" : j.days_until_due <= 0));
-    const soon = jobs.filter((j) => !started(j) && !adhoc(j) && j.days_until_due > 0 && j.days_until_due <= SOON_DAYS);
-    const later = jobs.filter((j) => !started(j) && (adhoc(j) ? j.status !== "needed" : j.days_until_due > SOON_DAYS));
+    // BR-UI-03: Due now is everything to do (in progress, due, needed; BR-STAGE-09: a
+    // started job however far off); Coming up has a due date in the next week; Later the rest.
+    const due = jobs.filter(todo);
+    const soon = jobs.filter((j) => !todo(j) && j.days_until_due != null && j.days_until_due > 0 && j.days_until_due <= SOON_DAYS);
+    const later = jobs.filter((j) => !due.includes(j) && !soon.includes(j));
     let html = this._head("due:now", "Due now", due.length);
     if (!this._collapsed.has("due:now")) html += due.length ? this._tiles(due) : `<div class="empty">Nothing due. Nice.</div>`;
     if (soon.length) html += this._head("due:soon", "Coming up", soon.length) + (this._collapsed.has("due:soon") ? "" : this._tiles(soon));
@@ -736,14 +755,16 @@ class HouseholdManagementCard extends HTMLElement {
     // materials, labels and the rest are on its details, a tap on the name away.
     const adhoc = j.kind === "adhoc";
     const once = j.kind === "once";
-    const idle = adhoc && j.status !== "needed";
+    const idle = j.status === "idle";
     const gone = once && j.status === "done"; // done once-off: shown for a week, then removed
+    const dated = j.kind !== "recurring" && j.next_due; // BR-SKIP-06: a due date set on it
     let when;
     if (j.status === "in_progress") when = "";
     else if (gone) {
       const left = ONCE_KEEP_DAYS - (daysSince(j.last_done) ?? 0);
       when = `Done ${ago(daysSince(j.last_done))} · ${left <= 1 ? "goes tonight" : `goes in ${left} days`}`;
     } else if (doneToday(j)) when = `✓ ${whenText(j.last_done)}`;
+    else if (dated) when = j.days_until_due <= SOON_DAYS ? dueOf(j) : `Due ${fmtDay(j.next_due)}`;
     else if (once) when = addedText(j.raised_days);
     else if (adhoc) when = idle ? "Not needed" : raisedText(j.raised_days);
     else when = j.days_until_due <= SOON_DAYS ? dueOf(j) : `Next ${fmtDay(j.next_due)}`;
@@ -753,12 +774,19 @@ class HouseholdManagementCard extends HTMLElement {
     if (showRoom && j.room) bits.push(esc(j.room));
     const edge = gone || doneToday(j) ? "fin" : j.overdue ? "due overdue" : j.status;
     const tickLabel = j.stage_count ? `Tick off ${j.stage_name} for ${j.name}` : `Mark ${j.name} done`;
-    const right = gone ? `<span class="tick on" title="Done">✓</span>`
+    const pick = this._picking();
+    if (pick && j.session_id && j.session_id !== pick.id) bits.push(`In ${esc(j.session)}`);
+    const right = pick
+      ? (j.session_id === pick.id
+        ? `<button class="tick on" data-action="list-remove" data-id="${esc(j.id)}" aria-label="Take ${esc(j.name)} out of ${esc(pick.name)}">✓</button>`
+        : j.session_id || gone ? `<span class="tick in-other" title="${j.session_id ? `In ${esc(j.session)}` : "Done"}">·</span>`
+        : `<button class="tick add" data-action="list-add" data-id="${esc(j.id)}" aria-label="Add ${esc(j.name)} to ${esc(pick.name)}">＋</button>`)
+      : gone ? `<span class="tick on" title="Done">✓</span>`
       : idle ? `<button class="raise small" data-action="raise" data-id="${esc(j.id)}" aria-label="Raise ${esc(j.name)}: it needs doing">Raise</button>`
       : `<button class="tick" data-action="done" data-id="${esc(j.id)}" title="${j.stage_count ? esc(j.stage_name) : "Done"}" aria-label="${esc(tickLabel)}">✓</button>`;
     return `<div class="rt ${esc(edge)}" data-job="${esc(j.name)}">
       <div class="main" data-action="job-details" data-id="${esc(j.id)}" role="button" tabindex="0">
-        <div class="name ${gone ? "done-name" : ""}">${this._tileName(j)}${this._initials(j.owner)}</div>
+        <div class="name ${gone ? "done-name" : ""}">${this._tileName(j)}${this._initials(who(j))}</div>
         <div class="sub ${j.overdue ? "late" : ""}">${bits.join(" · ")}</div></div>
       ${right}</div>`;
   }
@@ -777,6 +805,13 @@ class HouseholdManagementCard extends HTMLElement {
     const left = s.remaining_minutes;
     const tail = left >= 0 ? `<span class="fits">${esc(durText(left))} spare</span>` : `<span class="over">${esc(durText(-left))} over</span>`;
     return `${esc(`Planned ${planned} of ${durText(s.available_minutes)}`)} · ${tail}`;
+  }
+
+  _picking() {
+    // The session being filled from the jobs list, while it's open (BR-UI-04).
+    const s = this._listPick ? this._session(this._listPick) : null;
+    if (!s) this._listPick = null;
+    return s;
   }
 
   _sessionsBlock(show) {
@@ -815,6 +850,7 @@ class HouseholdManagementCard extends HTMLElement {
           <button class="btn" data-action="sticky-add" data-id="${esc(s.id)}">Add</button></div>` : ""}
         <div class="actions">
           <button class="btn" data-action="session-pick" data-id="${esc(s.id)}">＋ Add jobs</button>
+          <button class="btn" data-action="list-pick" data-id="${esc(s.id)}">Add from the list</button>
           <button class="btn" data-action="session-edit" data-id="${esc(s.id)}">Rename</button>
           <button class="btn ${s.total && s.done === s.total ? "primary" : ""}" data-action="session-end" data-id="${esc(s.id)}" ${s.sticky ? 'data-confirm="1"' : ""}>End session</button>
         </div>`}</div>`;
@@ -1130,6 +1166,50 @@ class HouseholdManagementCard extends HTMLElement {
         this._filter = { show: "all" };
         this._saveFilter();
         return this._render();
+      case "due-sheet":
+        return this._dueSheet(id);
+      case "due-set": {
+        const r = await this._call("set_due_date", { job: id, date: v("#f-due") });
+        if (r) {
+          this._toast(`${r.name} due ${fmtDay(r.next_due)}`);
+          this._detailSheet(id);
+        }
+        return;
+      }
+      case "due-clear": {
+        const r = await this._call("set_due_date", { job: id });
+        if (r) {
+          this._toast(r.next_due ? `${r.name} back to its schedule · next ${fmtDay(r.next_due)}` : `${r.name} has no due date`);
+          this._detailSheet(id);
+        }
+        return;
+      }
+      case "assign": {
+        const job = this._data.jobs.find((j) => j.id === id);
+        const person = job?.assignee === el.dataset.person ? null : el.dataset.person;
+        if (await this._call("assign_job", person ? { job: id, person } : { job: id })) {
+          this._toast(person ? `${this._person(person)?.name || "They"}'ll do ${job?.name || "it"} next time` : `${job?.name || "Job"}: back to ${job?.owner ? this._person(job.owner)?.name || "its owner" : "anyone"}`);
+        }
+        return;
+      }
+      case "add-to-session": {
+        const s = this._session(el.dataset.session);
+        if (await this._call("add_to_session", { job: [id], session: el.dataset.session })) this._toast(`Added to ${s?.name || "the session"}`);
+        return;
+      }
+      case "list-pick":
+        this._listPick = id;
+        this._render();
+        return this.shadowRoot.getElementById("body")?.scrollIntoView?.({ block: "start" });
+      case "list-pick-done":
+        this._listPick = null;
+        return this._render();
+      case "list-add":
+        if (this._picking()) await this._call("add_to_session", { job: [id], session: this._listPick });
+        return;
+      case "list-remove":
+        await this._call("remove_from_session", { job: id });
+        return;
       case "skip":
       case "snooze": {
         const job = this._data.jobs.find((j) => j.id === id);
@@ -1155,8 +1235,10 @@ class HouseholdManagementCard extends HTMLElement {
   _statusChip(job) {
     // BR-UI-07: the header's status chip: [class, text].
     if (job.status === "in_progress") return ["", job.stage_held ? job.stage_hold_reason || "On hold" : "In progress"];
-    if (job.kind === "adhoc") return job.status === "needed" ? ["", "Needed"] : ["idle", "Not needed"];
-    if (job.kind === "once") return job.status === "done" ? ["done", "Done"] : ["", "To do"];
+    // An ad hoc or once-off job with a due date set reads like a recurring one once due or coming up.
+    if (job.status === "needed") return ["", job.kind === "adhoc" ? "Needed" : "To do"];
+    if (job.status === "idle") return ["idle", "Not needed"];
+    if (job.kind === "once" && job.status === "done") return ["done", "Done"];
     const d = job.days_until_due;
     if (d < 0 && job.overdue) return ["late", d === -1 ? "1 day overdue" : `${-d} days overdue`];
     if (d < 0) return ["due", "Due now"];
@@ -1193,7 +1275,7 @@ class HouseholdManagementCard extends HTMLElement {
     // The job's own actions, on its details (display mode still: each is one clear tap).
     const id = esc(job.id);
     const gone = job.kind === "once" && job.status === "done";
-    const idle = job.kind === "adhoc" && job.status !== "needed";
+    const idle = job.status === "idle";
     const t = job.timer_started;
     const timer = !t ? `<button class="btn" data-action="timer-start" data-id="${id}">▶ Start timer</button>`
       : job.timer_stale ? `<div class="timer stale"><span class="t">⏱ Over 12 h: it won't be recorded</span>
@@ -1210,7 +1292,18 @@ class HouseholdManagementCard extends HTMLElement {
       job.kind === "recurring" ? `<button class="btn" data-action="skip" data-id="${id}" title="Move it one interval on without doing it">Skip this time</button>
         <button class="btn" data-action="snooze" data-id="${id}" title="Push this due date out 3 days">Snooze 3 days</button>` : "",
     ].join("");
-    return `<div class="acts">${gone ? "" : timer}${done}${more.trim() ? `<div class="line">${more}</div>` : ""}</div>`;
+    // BR-SKIP-06: a due date on any job. BR-JOB-11: who's doing it next time.
+    // BR-UI-04: put it in an open session, or take it out.
+    const people = this._data.people || [];
+    const next = gone || !people.length ? "" : `<div class="line pick-line"><span class="lbl">Next time</span>${people.map((p) =>
+      `<button class="btn small ${job.assignee === p.entity_id ? "primary" : ""}" data-action="assign" data-id="${id}" data-person="${esc(p.entity_id)}" aria-pressed="${job.assignee === p.entity_id}">${esc(p.name)}</button>`).join("")}</div>`;
+    const open = (this._data.sessions || []);
+    const sess = gone ? ""
+      : job.session_id ? `<div class="line"><button class="btn" data-action="session-remove" data-id="${id}">Take out of ${esc(job.session)}</button></div>`
+      : open.length ? `<div class="line pick-line"><span class="lbl">Add to</span>${open.map((s) =>
+        `<button class="btn small" data-action="add-to-session" data-id="${id}" data-session="${esc(s.id)}">＋ ${esc(s.name)}</button>`).join("")}</div>` : "";
+    const due = gone ? "" : `<button class="btn" data-action="due-sheet" data-id="${id}">📅 Set due date</button>`;
+    return `<div class="acts">${gone ? "" : timer}${done}${more.trim() || due ? `<div class="line">${more}${due}</div>` : ""}${next}${sess}</div>`;
   }
 
   _detailDone(job) {
@@ -1239,14 +1332,16 @@ class HouseholdManagementCard extends HTMLElement {
     const fact = (mdi, emoji, k, v) => `<div class="fact"><span class="ic">${this._icon(mdi, emoji)}</span>
       <div style="min-width:0"><div class="k">${k}</div><div class="v">${v}</div></div></div>`;
     const facts = [
-      job.kind === "recurring" && job.next_due
-        ? fact("mdi:calendar-clock", "📅", "Next due", `${esc(fmtDay(job.next_due))}${job.due_override ? " <small>(moved)</small>" : ""}`) : "",
+      job.next_due
+        ? fact("mdi:calendar-clock", "📅", job.kind === "recurring" ? "Next due" : "Due by",
+          `${esc(fmtDay(job.next_due))}${job.kind === "recurring" && job.due_override ? " <small>(set)</small>" : ""}`) : "",
       fact("mdi:history", "🕘", "Last done", job.last_done
         ? `${esc(fmtDay(job.last_done.slice(0, 10)))}${job.last_done_by && person(job.last_done_by) ? ` <small>by ${esc(person(job.last_done_by))}</small>` : ""}` : "Never"),
       job.action ? fact((ACTIONS[job.action] || [])[0] || "mdi:checkbox-marked-outline", (ACTIONS[job.action] || [])[1] || "✔️", "Action",
         `${esc(job.action)}${job.object ? ` <small>· ${esc(job.object)}</small>` : ""}`) : "",
       fact("mdi:door", "🚪", "Room", esc(job.room || "Any room")),
       fact("mdi:account", "👤", "Usually done by", esc(job.owner ? person(job.owner) || job.owner : "Anyone")),
+      job.assignee ? fact("mdi:account-arrow-right", "👉", "Next time", esc(person(job.assignee) || job.assignee)) : "",
       job.estimate_minutes || job.measured_minutes ? fact("mdi:timer-outline", "⏱️", "Estimate",
         `${job.estimate_minutes ? esc(estText(job.estimate_minutes)) : "None"}${job.measured_minutes ? ` <small>· measured ${esc(durText(job.measured_minutes))}</small>` : ""}`) : "",
       job.session ? fact("mdi:playlist-check", "📋", "Session", esc(job.session)) : "",
@@ -1271,13 +1366,34 @@ class HouseholdManagementCard extends HTMLElement {
       ? `<div class="sect"><div class="sect-h">Materials</div><ul class="mats">${job.materials.map((m) => `<li>${esc(m)}</li>`).join("")}</ul></div>` : "";
     const notes = job.note ? `<div class="sect"><div class="sect-h">Notes</div><div class="notes">${esc(job.note)}</div></div>` : "";
     this.shadowRoot.getElementById("dlg").innerHTML = `
-      <div class="det-head"><h2>${esc(job.name)}${this._initials(job.owner)}</h2><span class="schip ${chipCls}">${esc(chipText)}</span></div>
+      <div class="det-head"><h2>${esc(job.name)}${this._initials(who(job))}</h2><span class="schip ${chipCls}">${esc(chipText)}</span></div>
       <div class="det-sched">${esc(sched.filter(Boolean).join(" · "))}</div>
       <div class="facts">${facts}</div>
       ${this._detailActions(job)}
       ${stages}${labels}${mats}${notes}
       <div class="row2"><button class="btn" data-action="close">Close</button>
         <button class="btn" data-action="edit-job" data-id="${esc(job.id)}">Edit</button>${this._detailDone(job)}</div>`;
+    this.shadowRoot.getElementById("sheet").hidden = false;
+  }
+
+  _dueSheet(id) {
+    // BR-SKIP-06: due on a date until it's next done. Its own sheet, so a live update
+    // can't redraw the date box while it's being picked.
+    const job = this._data.jobs.find((j) => j.id === id);
+    if (!job) return this._closeSheet();
+    this._picker = null;
+    this._detailFor = null;
+    this._stagesFor = null;
+    const today = todayIso();
+    const value = job.next_due && job.next_due >= today ? job.next_due : today;
+    this.shadowRoot.getElementById("dlg").innerHTML = `
+      <h2>${esc(job.name)}</h2>
+      <div class="sub">Due on this date, whatever its schedule says. Once it's done it goes back to ${job.kind === "recurring" ? "its schedule" : "having no due date"}.</div>
+      <label for="f-due">Due date</label>
+      <input type="date" id="f-due" min="${today}" value="${esc(value)}">
+      <div class="row2"><button class="btn" data-action="job-details" data-id="${esc(id)}">Cancel</button>
+        ${job.due_override ? `<button class="btn" data-action="due-clear" data-id="${esc(id)}">${job.kind === "recurring" ? "Back to schedule" : "No due date"}</button>` : ""}
+        <button class="btn primary" data-action="due-set" data-id="${esc(id)}">Set</button></div>`;
     this.shadowRoot.getElementById("sheet").hidden = false;
   }
 

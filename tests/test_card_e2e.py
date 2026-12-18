@@ -95,7 +95,9 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
     assert washing["stage_waits"] == [0, 0, 8] and hass.states.get("sensor.do_the_washing").state == "in_progress"
     assert washing["materials"] == ["Detergent", "Pegs"]
     gutters = hass.states.get("sensor.clear_the_gutters").attributes
-    assert gutters["lead_days"] == 7 and gutters["due_override"]
+    # Snoozed, then a date set by hand, then back to its schedule (BR-SKIP-06); next time set and cleared (BR-JOB-11).
+    assert gutters["lead_days"] == 7 and gutters["due_override"] is None and gutters["assignee"] is None
+    assert hass.states.get("sensor.clean_the_windows").attributes["next_due"] is None
     assert hass.states.get("sensor.wipe_out_the_fridge").attributes["due_override"]
     assert hass.states.get("sensor.clean_the_windows") is not None  # one tap on Delete only asks
     model = hass.config_entries.async_entries(DOMAIN)[0].runtime_data.model

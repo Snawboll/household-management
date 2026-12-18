@@ -369,6 +369,42 @@
         }
       }
     },
+    "set_due_date": {
+      "name": "Set due date",
+      "description": "Make a job due on a date, whatever its schedule says, until it's next done. Works on every kind of job. Leave the date out to go back to the schedule.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "The job's name or id. Or give a label instead."
+        },
+        "label": {
+          "name": "Label",
+          "description": "Act on every job with this Home Assistant label, instead of naming one job."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Today or later. Leave out to go back to the schedule."
+        }
+      }
+    },
+    "assign_job": {
+      "name": "Assign job",
+      "description": "Say who's doing a job next time, separate from who usually does it. Cleared when the job is next done.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "The job's name or id. Or give a label instead."
+        },
+        "label": {
+          "name": "Label",
+          "description": "Act on every job with this Home Assistant label, instead of naming one job."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Who's doing it next time. Leave out to clear it."
+        }
+      }
+    },
     "start_session": {
       "name": "Start session",
       "description": "Open a named list of jobs to do in one go, with the time you have. Jobs ticked off are done; whatever's left goes back on the list when the session ends.",

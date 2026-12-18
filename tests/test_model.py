@@ -880,3 +880,70 @@ def test_action_object_and_routine_label(model):  # BR-JOB-10, BR-UI-15
     assert oven["action"] is None and oven["object"] is None
     with pytest.raises(m.HouseholdError, match="must be one of"):
         model.update_job("Clean the oven", action="Polish")
+
+
+# ================================================================ due dates and next-time person
+
+
+def test_set_due_date_on_a_recurring_job(model, clock):  # BR-SKIP-06
+    job = _due_in(model, clock, "Mop", 30, 10)
+    today = clock.today()
+    model.set_due_date("Mop", today)  # brought forward
+    assert model.status(job) == m.DUE and model.describe_job(job)["days_until_due"] == 0
+    model.set_due_date("Mop", (today + timedelta(days=40)).isoformat())  # pushed back, as a string
+    assert model.describe_job(job)["days_until_due"] == 40 and model.status(job) == m.DONE
+    model.set_due_date("Mop", None)  # back to the schedule
+    assert model.describe_job(job)["days_until_due"] == 10
+    model.set_due_date("Mop", today + timedelta(days=2))
+    model.complete_job("Mop")  # done: back to the schedule from today
+    assert job["due_override"] is None and model.describe_job(job)["days_until_due"] == 30
+    with pytest.raises(m.HouseholdError, match="today or a later date"):
+        model.set_due_date("Mop", today - timedelta(days=1))
+    with pytest.raises(m.HouseholdError, match="isn't a date"):
+        model.set_due_date("Mop", "next week")
+
+
+def test_set_due_date_on_ad_hoc_and_once_off_jobs(model, clock):  # BR-SKIP-06
+    today = clock.today()
+    idle = model.add_job("Clean the windows", kind="adhoc", raised=False)
+    assert model.describe_job(idle)["next_due"] is None and model.status(idle) == m.IDLE
+    model.set_due_date("Clean the windows", today + timedelta(days=20))
+    assert model.status(idle) == m.IDLE and model.describe_job(idle)["days_until_due"] == 20
+    model.set_due_date("Clean the windows", today + timedelta(days=5))
+    assert model.status(idle) == m.SOON  # coming up in its last week
+    clock.advance(5)
+    assert model.status(idle) == m.DUE and not model.is_overdue(idle)
+    clock.advance(2)
+    assert model.is_overdue(idle)  # 2 days late
+    model.complete_job("Clean the windows")
+    assert model.status(idle) == m.IDLE and model.next_due(idle) is None
+    raised = model.add_job("Batteries", kind="adhoc")
+    model.set_due_date("Batteries", clock.today() + timedelta(days=3))
+    assert model.status(raised) == m.NEEDED  # still needed until the day
+    once = model.add_job("Fix the gate", kind="once")
+    model.set_due_date("Fix the gate", clock.today())
+    assert model.status(once) == m.DUE
+    model.complete_job("Fix the gate")
+    assert model.status(once) == m.DONE and model.next_due(once) is None
+    # Ordered with what's due in its room, not with the idle or done ones.
+    assert model.job_rank(once)[0] == 5 and model.job_rank(raised)[0] == 1
+    model.update_job("Batteries", note="AA")  # an edit keeps the date
+    assert model.next_due(raised) is not None
+    model.update_job("Batteries", kind="once")  # a new kind doesn't
+    assert model.next_due(raised) is None
+
+
+def test_next_time_person(model, clock):  # BR-JOB-11
+    job = model.add_job("Mop", 7, owner="person.alex", stages=["Fill", "Mop"])
+    model.assign_job("Mop", "person.sam")
+    assert job["assignee"] == "person.sam" and job["owner"] == "person.alex"
+    model.skip_job("Mop")
+    assert job["assignee"] == "person.sam"  # only done clears it
+    model.complete_stage("Mop")
+    assert job["assignee"] == "person.sam"  # a stage isn't the whole job
+    model.complete_stage("Mop")
+    assert job["assignee"] is None and job["owner"] == "person.alex"
+    model.untick_stage("Mop")  # unticking the finished round brings it back
+    assert job["assignee"] == "person.sam"
+    model.assign_job("Mop", None)
+    assert job["assignee"] is None

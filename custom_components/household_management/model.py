@@ -87,7 +87,7 @@ EVENT_STAGE_DONE = "stage_done"
 
 
 # What unticking a session job puts back (BR-SES-05).
-UNDO_KEYS = ("last_done", "last_done_by", "last_started", "raised", "stage", "stage_ticks", "due_override")
+UNDO_KEYS = ("last_done", "last_done_by", "last_started", "raised", "stage", "stage_ticks", "due_override", "assignee")
 
 _KIND_TEXT = {RECURRING: "a recurring job", ADHOC: "an ad hoc job", ONCE: "a once-off job"}
 
@@ -129,10 +129,13 @@ def clean_note(value: Any) -> str:
 _WAIT_RE = re.compile(r"^(?P<name>.*?\S)\s*\+\s*(?P<n>\d+)\s*(?P<unit>d|days?|h|hrs?|hours?)$", re.IGNORECASE)
 
 
+MAX_SOON_DAYS = 7
+
+
 def soon_days(every_days: int) -> int:
     """How many days before it's due a job shows as 'due soon': about a sixth of its
     interval, at least a day and at most a week."""
-    return max(1, min(7, round(every_days / 6)))
+    return max(1, min(MAX_SOON_DAYS, round(every_days / 6)))
 
 
 JOB_DEFAULTS: dict[str, Any] = {
@@ -163,6 +166,8 @@ JOB_DEFAULTS: dict[str, Any] = {
     # What's done and to what, for the card's tiles (BR-JOB-10). Older versions ignore them.
     "action": None,
     "object": None,
+    # Who's doing it next time, if not the owner (BR-JOB-11); done clears it.
+    "assignee": None,
 }
 
 
@@ -596,7 +601,8 @@ class HouseholdModel:
             new["lead_days"] = self._lead(changes["lead_days"])
         if kind != RECURRING:
             new["lead_days"] = None  # BR-DUE-06: only recurring jobs come due
-            new["due_override"] = None
+        if kind != job["kind"]:
+            new["due_override"] = None  # a set due date doesn't survive a change of kind
         if "materials" in changes:
             new["materials"] = self._items(changes["materials"], "materials")
         if "stages" in changes:
@@ -654,6 +660,7 @@ class HouseholdModel:
         # (BR-STAGE-03, BR-SKIP-04).
         job["stage"], job["stage_ticks"], job["due_override"] = 0, [], None
         job["stage_hold"] = None
+        job["assignee"] = None  # BR-JOB-11: next time is the owner's again
         if minutes is not None:
             job["durations"].append({"at": now, "minutes": minutes, "by": by or None, "timed": timed})
             del job["durations"][:-MAX_DURATIONS]
@@ -891,6 +898,33 @@ class HouseholdModel:
                                    "days": days})
         return job
 
+    def set_due_date(self, ref: str, day: date | str | None) -> dict[str, Any]:
+        """BR-SKIP-06: the job is due on this day, whatever its schedule says, until it's
+        next done. Any kind of job; today or later, earlier or later than scheduled.
+        None goes back to the schedule (an ad hoc or once-off job then has no due date)."""
+        job = self.require_job(ref)
+        if day in (None, ""):
+            job["due_override"] = None
+            return job
+        if isinstance(day, str):
+            try:
+                day = date.fromisoformat(day)
+            except ValueError as err:
+                raise HouseholdError(f"'{day}' isn't a date: use YYYY-MM-DD") from err
+        if day < self._today():
+            raise HouseholdError("Pick today or a later date")
+        if day > self._today() + timedelta(days=MAX_EVERY_DAYS):
+            raise HouseholdError("Pick a date within 10 years")
+        job["due_override"] = day.isoformat()
+        return job
+
+    def assign_job(self, ref: str, person: str | None) -> dict[str, Any]:
+        """BR-JOB-11: who's doing the job next time, separate from its owner. Cleared
+        when the job is next done; None clears it now."""
+        job = self.require_job(ref)
+        job["assignee"] = person or None
+        return job
+
     def check_coming_due(self) -> list[dict[str, Any]]:
         """BR-DUE-01/04/05: fire "coming due" once for each due date, as soon as a
         recurring job with a lead time is that many days or fewer from it (checked at
@@ -925,15 +959,16 @@ class HouseholdModel:
         return gone
 
     def next_due(self, job: dict[str, Any]) -> date | None:
-        """The skip or snooze date if there is one (BR-SKIP-04), else last done plus
-        every_days, or today if never done. None for jobs that aren't recurring."""
-        if job.get("kind", RECURRING) != RECURRING:
-            return None
+        """The set, skipped or snoozed date if there is one (BR-SKIP-04/06), else last
+        done plus every_days, or today if never done. An ad hoc or once-off job has a due
+        date only when one is set."""
         if job.get("due_override"):
             try:
                 return date.fromisoformat(job["due_override"])
             except ValueError:
                 pass
+        if job.get("kind", RECURRING) != RECURRING:
+            return None
         # BR-STAGE-10: from when the last round began (a job without stages begins and
         # ends at once), so a dishwasher emptied in the morning counts for the night before.
         done = parse_ts(job.get("last_started")) or parse_ts(job.get("last_done"))
@@ -953,12 +988,20 @@ class HouseholdModel:
         in progress until its last one is (BR-STAGE-09)."""
         if job.get("stages") and job.get("stage_ticks"):
             return IN_PROGRESS
+        days = (nxt - self._today()).days if (nxt := self.next_due(job)) else None
         if job.get("kind") == ADHOC:
-            return NEEDED if job.get("raised") else IDLE
+            # BR-SKIP-06: with a due date it's due from that day; until then raised is
+            # needed, and an idle one is coming up in the last week.
+            if days is not None and days <= 0:
+                return DUE
+            if job.get("raised"):
+                return NEEDED
+            return SOON if days is not None and days <= MAX_SOON_DAYS else IDLE
         if job.get("kind") == ONCE:
             done, raised = parse_ts(job.get("last_done")), parse_ts(job.get("raised"))
-            return DONE if done and (raised is None or done >= raised) else NEEDED
-        days = (self.next_due(job) - self._today()).days
+            if done and (raised is None or done >= raised):
+                return DONE
+            return DUE if days is not None and days <= 0 else NEEDED
         if days <= 0:
             return DUE
         if days <= soon_days(job["every_days"]):
@@ -970,8 +1013,10 @@ class HouseholdModel:
         nxt = self.next_due(job)
         if nxt is None or job.get("stage_ticks"):
             return False
+        if self.status(job) != DUE:
+            return False
         late = (self._today() - nxt).days
-        return late >= max(OVERDUE_MIN_DAYS, math.ceil(job["every_days"] * OVERDUE_SHARE))
+        return late >= max(OVERDUE_MIN_DAYS, math.ceil((job.get("every_days") or 0) * OVERDUE_SHARE))
 
     def describe_job(self, job: dict[str, Any]) -> dict[str, Any]:
         nxt = self.next_due(job)
@@ -1028,7 +1073,7 @@ class HouseholdModel:
             return (1, job.get("raised") or "", name)
         if status == IDLE:
             return (4, "", name)
-        if job.get("kind") == ONCE:  # done
+        if status == DONE and job.get("kind") == ONCE:
             return (5, "", name)
         due = self.next_due(job).isoformat()
         return ({DUE: 0, SOON: 2}.get(status, 3), due, name)

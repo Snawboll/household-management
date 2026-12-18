@@ -300,6 +300,33 @@ snooze_job:
           max: 30
           mode: box
           unit_of_measurement: days
+set_due_date:
+  fields:
+    job:
+      example: "Clean the oven"
+      selector:
+        text:
+    label:
+      selector:
+        label:
+    date:
+      example: "2026-12-24"
+      selector:
+        date:
+assign_job:
+  fields:
+    job:
+      example: "Clean the oven"
+      selector:
+        text:
+    label:
+      selector:
+        label:
+    person:
+      example: "person.alex"
+      selector:
+        entity:
+          domain: person
 start_session:
   fields:
     name:

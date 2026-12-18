@@ -171,6 +171,21 @@ def _snooze_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[
     return _on_targets(m, d, lambda model, ref: model.snooze_job(ref, d.get("days")))
 
 
+def _set_due_date(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    # BR-SKIP-06: due on this date until it's next done; no date goes back to the schedule.
+    return _on_targets(m, d, lambda model, ref: model.set_due_date(ref, d.get("date")))
+
+
+def _assign_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    # BR-JOB-11: who's doing it next time; no person clears it.
+    person = d.get("person") or None
+    try:
+        check_person(m.hass, person)
+    except Exception as err:  # HouseholdError
+        raise ServiceValidationError(str(err)) from err
+    return _on_targets(m, d, lambda model, ref: model.assign_job(ref, person))
+
+
 # ------------------------------------------------------------------ sessions
 
 def _session(m: HouseholdManager, session: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -271,6 +286,8 @@ SERVICES: dict[str, tuple[dict | vol.Schema, Handler]] = {
     "fresh_start": ({}, _fresh_start),
     "skip_job": (_targeted({}), _skip_job),
     "snooze_job": (_targeted({vol.Optional("days"): SNOOZE}), _snooze_job),
+    "set_due_date": (_targeted({vol.Optional("date"): vol.Any(None, "", cv.date)}), _set_due_date),
+    "assign_job": (_targeted({vol.Optional("person"): OWNER}), _assign_job),
     "start_session": (
         {
             vol.Optional("name"): vol.Any(None, cv.string),

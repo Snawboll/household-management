@@ -48,10 +48,11 @@ Actions: `add_job`, `update_job` (both take `labels`, `materials`, `stages`, `le
 `hold_stage` / `release_stage` (hold a stage while an appliance runs, with a reason and when it should be
 ready), `set_stages`, `raise_job`, `fresh_start`,
 `start_timer`, `stop_timer` (`complete` to mark it done too), `cancel_timer`,
-`skip_job`, `snooze_job`, `start_session`
+`skip_job`, `snooze_job`, `set_due_date` (a date on any job until it's next done), `assign_job` (who's doing it
+next time), `start_session`
 (`sticky` and `room` for a room's session), `rename_session`, `add_to_session`, `remove_from_session`,
-`set_session_job`, `end_session`. `complete_job`, `complete_stage`, `set_stages`, `raise_job`, `skip_job` and
-`snooze_job` take `label` in place of `job`, and then act on every job with that label.
+`set_session_job`, `end_session`. `complete_job`, `complete_stage`, `set_stages`, `raise_job`, `skip_job`,
+`snooze_job`, `set_due_date` and `assign_job` take `label` in place of `job`, and then act on every job with that label.
 See *Developer tools → Actions* for their fields.
 
 For example, a dishwasher job with stages Fill, Put on, Empty can follow the machine: when it starts,
@@ -74,6 +75,8 @@ tick), grouped by room or by due date (**Due now**, **Coming up**, **Later**), a
 
 - A **search box** at the top narrows the list as you type.
 - **Label pills** next to the **Filter** button show one label's jobs in a tap.
+- A job's details can set a **due date**, who's doing it **next time**, and add it to a session;
+  a session's **Add from the list** lets you tap ＋ on jobs as you browse.
 - The **Filter** panel has **Show** (all jobs; all, but routines only when due, the default; or only
   what's to do), **Person**, **Room** and **Kind**, plus **Clear all** and **Collapse all**. It's
   remembered per browser.

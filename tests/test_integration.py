@@ -680,3 +680,28 @@ async def test_timer_actions(hass, sydney, entry, people):  # BR-TIME-02/03/04
     assert hass.states.get("sensor.oven").attributes["timer_started"] is None
     with pytest.raises(ServiceValidationError, match="no timer running"):
         await call(hass, "stop_timer", job="Oven")
+
+
+async def test_set_due_date_and_assign_through_actions(hass, sydney, entry, people):  # BR-SKIP-06, BR-JOB-11
+    await call(hass, "add_job", name="Fix the tap", kind="once", owner="person.alex")
+    await hass.async_block_till_done()
+    r = await call(hass, "set_due_date", response=True, job="Fix the tap", date="2026-12-24")
+    await hass.async_block_till_done()
+    assert r["next_due"] == "2026-12-24"
+    attrs = hass.states.get("sensor.fix_the_tap").attributes
+    assert attrs["next_due"] == "2026-12-24" and attrs["due_override"] == "2026-12-24"
+    with pytest.raises(ServiceValidationError, match="today or a later date"):
+        await call(hass, "set_due_date", job="Fix the tap", date="2020-01-01")
+    await call(hass, "set_due_date", job="Fix the tap")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.fix_the_tap").attributes["next_due"] is None
+
+    await call(hass, "assign_job", job="Fix the tap", person="person.sam")
+    await hass.async_block_till_done()
+    attrs = hass.states.get("sensor.fix_the_tap").attributes
+    assert attrs["assignee"] == "person.sam" and attrs["owner"] == "person.alex"
+    with pytest.raises(ServiceValidationError, match="isn't a person"):
+        await call(hass, "assign_job", job="Fix the tap", person="person.nobody")
+    await call(hass, "complete_job", job="Fix the tap")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.fix_the_tap").attributes["assignee"] is None

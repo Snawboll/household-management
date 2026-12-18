@@ -233,6 +233,26 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await click("#dlg [data-action=snooze]");
   await expect(/Snoozed Clear the gutters · next/, "snoozed");
   await expect(/heads-up 7 days before/, "details stay open, updated");
+  // BR-SKIP-06: a due date set by hand, then back to the schedule.
+  const inDays = (n) => { const t = new Date(Date.now() + n * 86400000); return new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+  await click("#dlg [data-action=due-sheet]");
+  await card.locator("#f-due").fill(inDays(2));
+  await shot("5c-set-due-date");
+  await click("#dlg [data-action=due-set]");
+  await expect(/Clear the gutters due /, "due date set");
+  await expect(/Next due[\s\S]*\(set\)/, "details show the set date");
+  if (!/In 2 days/.test(await row("Clear the gutters").textContent())) throw new Error("tile doesn't show the set date");
+  await click("#dlg [data-action=due-sheet]");
+  await click("#dlg [data-action=due-clear]");
+  await expect(/Clear the gutters back to its schedule/, "back to the schedule");
+  // BR-JOB-11: who's doing it next time; its initial shows on the tile. A second tap clears it.
+  await click('#dlg [data-action=assign][data-person="person.sam"]');
+  await expect(/Sam'll do Clear the gutters next time/, "assigned");
+  await expect(/Next time[\s\S]*Sam/, "details show next time");
+  if ((await row("Clear the gutters").locator(".who").textContent()) !== "S") throw new Error("tile doesn't show who's next");
+  await shot("5d-next-time");
+  await click('#dlg [data-action=assign][data-person="person.sam"]');
+  await expect(/Clear the gutters: back to anyone/, "next time cleared");
   await click("#dlg [data-action=close]");
   await row("Wipe out the fridge").locator(".main").click();
   await click("#dlg [data-action=skip]");
@@ -259,6 +279,15 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await click("#dlg [data-action=close]");
   await row("Clean the windows").locator(".main").click();
   if (await card.locator("#dlg [data-action=skip]").count()) throw new Error("skip offered for an ad hoc job");
+  // BR-SKIP-06: an ad hoc job can have a due date too.
+  await click("#dlg [data-action=due-sheet]");
+  await card.locator("#f-due").fill(inDays(10));
+  await click("#dlg [data-action=due-set]");
+  await expect(/Due by/, "ad hoc job due by a date");
+  if (!/Due /.test(await row("Clean the windows").textContent())) throw new Error("tile doesn't show the ad hoc due date");
+  await click("#dlg [data-action=due-sheet]");
+  await click("#dlg [data-action=due-clear]");
+  await expect(/Clean the windows has no due date/, "ad hoc due date cleared");
   await click("#dlg [data-action=edit-job]");
   await click("#dlg [data-action=delete-job]"); // first tap only asks
   await save("once-off");
@@ -363,6 +392,25 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await card.locator(".session .row", { hasText: "Wipe out the fridge" }).locator("[data-action=session-remove]").click();
   await expect(/1\/2/, "removed from session");
   await shot("10-session");
+  // BR-UI-04: fill a session from the jobs list, and from a job's details.
+  await card.locator(".session", { hasText: "Saturday morning" }).locator("[data-action=list-pick]").click();
+  await expect(/Adding to Saturday morning · 2 jobs/, "picking from the list");
+  if (await card.locator("#body .session").count()) throw new Error("session panels shown while picking");
+  await row("Clear the gutters").locator("[data-action=list-add]").click();
+  await expect(/Adding to Saturday morning · 3 jobs/, "added from the list");
+  await row("Clear the gutters").locator("[data-action=list-remove]").waitFor();
+  await shot("10b-add-from-list");
+  await row("Clear the gutters").locator("[data-action=list-remove]").click();
+  await expect(/Adding to Saturday morning · 2 jobs/, "taken out from the list");
+  await row("Clear the gutters").locator(".main").click();
+  await click('#dlg [data-action=add-to-session]');
+  await expect(/Added to Saturday morning/, "added from the details");
+  await expect(/Take out of Saturday morning/, "details offer taking it out");
+  await click("#dlg [data-action=session-remove]");
+  await expect(/Add to\s*＋ Saturday morning/, "taken out from the details");
+  await click("#dlg [data-action=close]");
+  await click("[data-action=list-pick-done]");
+  await expect(/1\/2/, "back to the session");
   // A second session: jobs in the first can't be picked again.
   await click("#new-session");
   await click("#s-time [data-min='']");
