@@ -69,6 +69,10 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await expect(/By room/, "loaded");
   await expect(/No room/, "no-room group");
   // BR-UI-13: routines show only when due by default; the shower screen isn't due yet.
+  // BR-UI-16: outside the Filter panel there are only label pills; the switches are inside.
+  if (await card.locator("#body [data-action=routines-due]").count()) throw new Error("routines switch outside the Filter panel");
+  await expect(/Filter · 1/, "the routines switch counts as a filter");
+  await click("[data-action=filter-toggle]");
   await expect(/✓ Due routines only/, "routines filter on by default");
   if (await row("Clean the shower screen").count()) throw new Error("a routine that isn't due shows with the filter on");
   if (!(await row("Feed the cat").count())) throw new Error("a due routine is hidden");
@@ -76,6 +80,7 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await click("[data-action=routines-due]");
   if (/✓ Due routines/.test(await text())) throw new Error("routines filter still ticked");
   if (!(await row("Clean the shower screen").count())) throw new Error("routines filter didn't turn off");
+  await click("[data-action=filter-toggle]"); // close the panel
   const heads = await card.evaluate((el) => [...el.shadowRoot.querySelectorAll("#body .ghead")].map((h) => h.querySelector(".chev-s").nextSibling.textContent.trim()));
   if (heads.slice(0, 4).join("|") !== "Bathroom|Kitchen|Main bedroom|No room") throw new Error("room groups out of order: " + heads.join("|"));
   const injected = await card.evaluate((el) => !!el.shadowRoot.querySelector("#body b"));
@@ -90,27 +95,25 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   const catSub = (await card.locator('.rt:has-text("Feed the cat") .sub').textContent()).trim();
   if (catSub !== "Due now") throw new Error(`a day late isn't overdue for a daily job (BR-DUE-07): ${catSub}`);
   await shot("1d-lanes");
-  // Action and object (BR-JOB-10): an icon by default, then a word, then the full name (BR-UI-12).
+  // Action and object (BR-JOB-10): the action as a small word above the object (BR-UI-16).
   const nameOf = () => row("Clear the gutters").locator(".name").innerHTML();
-  if (!/act-i[\s\S]*Gutters/.test(await nameOf())) throw new Error("no action icon: " + (await nameOf()));
-  await click("[data-action=names-mode]");
   if (!/act-w">Clean<\/span>Gutters/.test(await nameOf())) throw new Error("no action word: " + (await nameOf()));
+  if (await card.locator("[data-action=names-mode]").count()) throw new Error("names toggle still there");
   await shot("1e-action-words");
-  await click("[data-action=names-mode]");
-  if (!/^Clear the gutters/.test(await nameOf())) throw new Error("no full name: " + (await nameOf()));
-  await click("[data-action=names-mode]"); // back to icons
   await card.locator('.rt:has-text("Feed the cat") [data-action=done]').click();
   await expect(/✓ Feed the cat · next/, "ticked from the strip");
 
   // Sections fold away and stay folded (BR-UI-09).
   await click('#body .ghead[data-key^="room:"]'); // the first room
   if ((await card.locator("#body .ghead[aria-expanded=false]").count()) !== 1) throw new Error("room didn't fold");
+  await click("[data-action=filter-toggle]"); // Collapse all is in the Filter panel
   await click("[data-action=collapse-all]");
   await expect(/Expand all/, "all folded");
   if (await card.locator("#body .row").count()) throw new Error("rows still showing when all folded");
   await shot("1c-all-folded");
   await click("[data-action=collapse-all]");
   await expect(/Collapse all/, "all open again");
+  await click("[data-action=filter-toggle]");
 
   // The 0.4.0 view is one tap away.
   await click("[data-action=view][data-view=due]");
@@ -296,10 +299,10 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await click("[data-action=todo-only]");
   if (!(await shown("Clear the gutters"))) throw new Error("To do didn't turn off");
   // BR-UI-15: label chips filter in one tap, and a second tap shows everything again.
-  await card.locator('.lfilter [data-label="weekly"]').click();
+  await card.locator('.filters [data-action=label-filter][data-label="weekly"]').click();
   if (!(await shown("Wipe out the fridge")) || (await shown("Change the sheets"))) throw new Error("label chip filter wrong");
   await shot("6d-label-chip");
-  await card.locator('.lfilter [data-label="weekly"]').click();
+  await card.locator('.filters [data-action=label-filter][data-label="weekly"]').click();
   if (!(await shown("Change the sheets"))) throw new Error("label chip didn't clear");
   await card.locator("select[data-key=label]").selectOption({ label: "Weekly" });
   if (!(await shown("Wipe out the fridge")) || (await shown("Change the sheets"))) throw new Error("label filter wrong");

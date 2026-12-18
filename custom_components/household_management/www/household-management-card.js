@@ -24,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.18.0";
+const VERSION = "0.19.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -33,10 +33,8 @@ const VIEW_KEY = "household-management-card:view"; // "rooms" (default) or "due"
 // BR-UI-12: how a job with an action and object is named on its tile, per browser:
 // "icon" (the action's icon, then the object), "word" (the action small above the
 // object) or "full" (the job's full name).
-const NAMES_KEY = "household-management-card:names";
 const ROUTINES_KEY = "household-management-card:routines";
 const TODO_KEY = "household-management-card:todo";
-const NAME_MODES = [["icon", "Icons"], ["word", "Words"], ["full", "Full names"]];
 // BR-JOB-10: each action's icon (Material Design Icons, as HA has them) and an emoji
 // for outside HA.
 const ACTIONS = {
@@ -225,7 +223,6 @@ const STYLE = `
   .rt .name { font-weight: 500; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.25; overflow-wrap: anywhere; }
   .rt .sub { font-size: .85em; color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rt .tick { width: 36px; height: 36px; flex: none; }
-  .rt .act-i { color: var(--primary-color); margin-right: 6px; --mdc-icon-size: 18px; vertical-align: -2px; }
   .rt .act-w { display: block; font-size: .7em; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--primary-color); line-height: 1.3; }
   .sublane { display: flex; align-items: center; gap: 4px; margin: 8px 0 4px; font-size: .8em; font-weight: 700; letter-spacing: .04em; color: var(--secondary-text-color); }
   .sublane ha-icon { --mdc-icon-size: 16px; }
@@ -257,7 +254,7 @@ const STYLE = `
   .st.cur .nm { font-weight: 600; }
   .st .when { margin-left: auto; font-size: .8em; color: var(--secondary-text-color); }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chips.lfilter { flex-basis: 100%; }
+  .fpanel { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
   .lchip.lpick { cursor: pointer; opacity: .55; border: 1px dashed currentColor; }
   .lchip.lpick.on { opacity: 1; border-style: solid; }
   #f-labels { margin-bottom: 8px; }
@@ -313,12 +310,6 @@ class HouseholdManagementCard extends HTMLElement {
       this._view = localStorage.getItem(VIEW_KEY) === "due" ? "due" : "rooms";
     } catch (_e) {
       this._view = "rooms";
-    }
-    try {
-      const names = localStorage.getItem(NAMES_KEY);
-      this._names = NAME_MODES.some(([m]) => m === names) ? names : "icon";
-    } catch (_e) {
-      this._names = "icon";
     }
     try {
       this._routinesDue = localStorage.getItem(ROUTINES_KEY) !== "all";
@@ -553,24 +544,24 @@ class HouseholdManagementCard extends HTMLElement {
     const f = this._filter;
     const sel = (key, label, options) => `<select data-change="filter" data-key="${key}" aria-label="${label}" class="${f[key] ? "set" : ""}">
         <option value="">${label}: any</option>${options.map(([v, l]) => `<option value="${esc(v)}" ${f[key] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
-    const n = Object.values(f).filter(Boolean).length;
+    // BR-UI-16: only the label pills sit outside the Filter panel; the rest is inside it.
+    // The count includes the two routine/to-do switches, so nothing hides unnoticed.
+    const n = Object.values(f).filter(Boolean).length + (this._routinesDue ? 1 : 0) + (this._todoOnly ? 1 : 0);
     let html = `<div class="filters" role="group" aria-label="Filter jobs">
       <button class="btn small ${n ? "primary" : ""}" data-action="filter-toggle" aria-expanded="${!!this._showFilter}">Filter${n ? ` · ${n}` : ""} ${this._showFilter ? "▴" : "▾"}</button>`;
-    if (n) html += `<button class="btn small" data-action="filter-clear">Clear</button>`;
-    // BR-UI-12: try the action as an icon, a word, or the full name.
-    const mode = NAME_MODES.find(([m]) => m === this._names) || NAME_MODES[0];
-    // BR-UI-13: routines show only when due (and once ticked today), unless turned off.
-    html += `<button class="btn small ${this._routinesDue ? "primary" : ""}" data-action="routines-due" aria-pressed="${this._routinesDue}" title="Hide routines until they're due" style="margin-left:auto">${this._routinesDue ? "✓ " : ""}Due routines only</button>`;
-    // BR-UI-14: To do narrows the other jobs to what needs doing: due, in progress, raised.
-    html += `<button class="btn small ${this._todoOnly ? "primary" : ""}" data-action="todo-only" aria-pressed="${this._todoOnly}" title="Hide other jobs until they're due or raised">${this._todoOnly ? "✓ " : ""}To-do jobs only</button>`;
-    html += `<button class="btn small" data-action="names-mode" title="How actions show on the tiles: tap to switch">${esc(mode[1])}</button>`;
-    html += `<button class="btn small" data-action="collapse-all">Collapse all</button>`;
     // BR-UI-15: the labels on any job, one tap to show only that label's jobs (tap again for all).
     if ((d.labels || []).length) {
-      html += `<div class="chips lfilter" role="group" aria-label="Show only a label">${d.labels.map((l) =>
-        this._labelChip(l.label_id, f.label === l.label_id).replace('<button type="button" class="lchip', '<button type="button" data-action="label-filter" class="lchip')).join("")}</div>`;
+      html += d.labels.map((l) =>
+        this._labelChip(l.label_id, f.label === l.label_id).replace('<button type="button" class="lchip', '<button type="button" data-action="label-filter" class="lchip')).join("");
     }
     if (!this._showFilter) return html + `</div>`;
+    html += `<div class="fpanel">`;
+    if (n) html += `<button class="btn small" data-action="filter-clear">Clear all</button>`;
+    // BR-UI-13: routines show only when due (and once ticked today), unless turned off.
+    html += `<button class="btn small ${this._routinesDue ? "primary" : ""}" data-action="routines-due" aria-pressed="${this._routinesDue}" title="Hide routines until they're due">${this._routinesDue ? "✓ " : ""}Due routines only</button>`;
+    // BR-UI-14: To do narrows the other jobs to what needs doing: due, in progress, raised.
+    html += `<button class="btn small ${this._todoOnly ? "primary" : ""}" data-action="todo-only" aria-pressed="${this._todoOnly}" title="Hide other jobs until they're due or raised">${this._todoOnly ? "✓ " : ""}To-do jobs only</button>`;
+    html += `<button class="btn small" data-action="collapse-all">Collapse all</button></div>`;
     // The selects sit in their own box, kept across redraws (see _render): replacing a
     // select while Android's picker is still on screen jumps the picker to the top of the page.
     const plain = (key, label, options) => key + label + options.map(([v, l]) => v + "\u0000" + l).join("\u0001");
@@ -740,11 +731,9 @@ class HouseholdManagementCard extends HTMLElement {
   }
 
   _tileName(j) {
-    // BR-UI-12: "🧴 Oven", or "CLEAN" small above "Oven", or the full name.
-    const act = j.action && ACTIONS[j.action];
-    if (this._names === "full" || !j.object) return esc(j.name);
-    if (this._names === "word" || !act) return `<span class="act-w">${esc(j.action || "")}</span>${esc(j.object)}`;
-    return `<span class="act-i" title="${esc(j.action)}" aria-label="${esc(j.action)}">${this._icon(act[0], act[1])}</span>${esc(j.object)}`;
+    // BR-UI-12/16: "CLEAN" small above "Oven"; a job with no object shows its full name.
+    if (!j.object) return esc(j.name);
+    return `<span class="act-w">${esc(j.action || "")}</span>${esc(j.object)}`;
   }
 
   _tiles(list, showRoom = true, cls = "") {
@@ -994,16 +983,6 @@ class HouseholdManagementCard extends HTMLElement {
         }
         return this._render();
       }
-      case "names-mode": {
-        const i = NAME_MODES.findIndex(([m]) => m === this._names);
-        this._names = NAME_MODES[(i + 1) % NAME_MODES.length][0];
-        try {
-          localStorage.setItem(NAMES_KEY, this._names);
-        } catch (_e) {
-          // storage blocked: it lasts until the page reloads
-        }
-        return this._render();
-      }
       case "view":
         this._view = el.dataset.view === "due" ? "due" : "rooms";
         try {
@@ -1181,6 +1160,14 @@ class HouseholdManagementCard extends HTMLElement {
       case "filter-clear":
         this._filter = {};
         this._saveFilter();
+        this._routinesDue = false;
+        this._todoOnly = false;
+        try {
+          localStorage.setItem(ROUTINES_KEY, "all");
+          localStorage.setItem(TODO_KEY, "off");
+        } catch (_e) {
+          // storage blocked: it lasts until the page reloads
+        }
         return this._render();
       case "skip":
       case "snooze": {
