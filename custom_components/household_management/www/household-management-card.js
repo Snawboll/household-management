@@ -24,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.22.0";
+const VERSION = "0.23.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -136,18 +136,27 @@ function matchesFilter(j, f, text, names) {
   return words.every((w) => hay.includes(w));
 }
 
-// BR-UI-17: jobs to suggest for the time there is, best first: to do and not waiting on
-// a stage; someone's own or nobody's when `me` is known (anyone's on a shared login);
-// estimated to fit, most overdue (or longest raised) first, then those with no estimate.
+// BR-UI-17: jobs to suggest for the time there is, best first. First what's not ticked
+// in an open session (ordinary sessions before room ones), due or not; then what's to
+// do. Either way: not waiting on a stage; someone's own or nobody's when `me` is known
+// (anyone's on a shared login); estimated to fit, most overdue (or longest raised)
+// first, then those with no estimate.
 const SUGGEST_MINUTES = [5, 15, 30, 60];
-function suggestJobs(jobs, minutes, me) {
-  const ok = jobs.filter((j) => todo(j) && !waiting(j) && (!me || !who(j) || who(j) === me));
+function suggestJobs(jobs, minutes, me, sessions = []) {
+  const mine = (j) => !waiting(j) && (!me || !who(j) || who(j) === me);
   const late = (j) => (j.days_until_due ?? -(j.raised_days ?? 0));
   const order = (a, b) => late(a) - late(b) || a.name.localeCompare(b.name);
-  return [
-    ...ok.filter((j) => j.estimate_minutes && j.estimate_minutes <= minutes).sort(order),
-    ...ok.filter((j) => !j.estimate_minutes).sort(order),
+  const best = (list) => [
+    ...list.filter((j) => j.estimate_minutes && j.estimate_minutes <= minutes).sort(order),
+    ...list.filter((j) => !j.estimate_minutes).sort(order),
   ];
+  const byId = new Map(jobs.map((j) => [j.id, j]));
+  const inSession = (sticky) => sessions.filter((s) => !!s.sticky === sticky)
+    .flatMap((s) => s.jobs.filter((e) => !e.done).map((e) => byId.get(e.id)))
+    .filter((j) => j && mine(j));
+  const first = [...best(inSession(false)), ...best(inSession(true))];
+  const seen = new Set(first.map((j) => j.id));
+  return [...first, ...best(jobs.filter((j) => !seen.has(j.id) && todo(j) && mine(j)))];
 }
 
 // Split what passes the filter into the three lanes (BR-UI-10), after the Show choice.
@@ -852,7 +861,8 @@ class HouseholdManagementCard extends HTMLElement {
         <div class="seg" role="group" aria-label="Time you have">${SUGGEST_MINUTES.map((m) =>
           `<button type="button" data-action="suggest" data-min="${m}">${m < 60 ? `${m} min` : "1 h"}</button>`).join("")}</div></div>`;
     } else {
-      const list = suggestJobs(this._data.jobs, sg.minutes, this._me());
+      const sessions = this._data.sessions || [];
+      const list = suggestJobs(this._data.jobs, sg.minutes, this._me(), sessions);
       const j = list.length ? list[(sg.index || 0) % list.length] : null;
       const when = sg.minutes < 60 ? `${sg.minutes} min` : "1 hour";
       html = !j
@@ -861,7 +871,8 @@ class HouseholdManagementCard extends HTMLElement {
         : `<div class="sg"><div class="sg-q">In ${when}, how about:</div>
             <div class="sg-job" data-action="job-details" data-id="${esc(j.id)}" role="button" tabindex="0">
               <div class="name">${this._tileName(j)}${this._initials(who(j))}</div>
-              <div class="sub">${esc([j.estimate_minutes ? estText(j.estimate_minutes) : "time unknown", j.status === "in_progress" ? stageText(j) : j.days_until_due != null ? dueOf(j) : j.kind === "once" ? addedText(j.raised_days) : raisedText(j.raised_days), j.room].filter(Boolean).join(" · "))}</div></div>
+              <div class="sub">${esc([j.estimate_minutes ? estText(j.estimate_minutes) : "time unknown", j.status === "in_progress" ? stageText(j) : j.days_until_due != null ? dueOf(j) : j.kind === "once" ? addedText(j.raised_days) : raisedText(j.raised_days), j.room].filter(Boolean).join(" · "))}</div>
+              ${(() => { const s = sessions.find((x) => x.jobs.some((e) => e.id === j.id && !e.done)); return s ? `<div class="sub">📋 In ${esc(s.name)}</div>` : ""; })()}</div>
             <div class="row2"><button class="btn" data-action="suggest-back">Change time</button>
               ${list.length > 1 ? `<button class="btn" data-action="suggest-next">Another</button>` : ""}
               <button class="btn ok" data-action="suggest-start" data-id="${esc(j.id)}">▶ Start</button></div></div>`;

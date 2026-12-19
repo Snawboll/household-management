@@ -1,12 +1,13 @@
-// Drives the jobs card against a live HA. Usage: node drive.js BASE TOKEN OUTDIR CARD_JS
+// Drives the jobs card against a live HA. Usage: node drive.js BASE TOKEN OUTDIR CARD_JS [TIME_ZONE]
 const { chromium } = require("playwright");
 const fs = require("fs");
 const path = require("path");
-const [base, token, out, cardJs] = process.argv.slice(2);
+const [base, token, out, cardJs, timezoneId] = process.argv.slice(2);
+if (timezoneId) process.env.TZ = timezoneId; // dates worked out here match HA's day
 
 (async () => {
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 400, height: 860 }, deviceScaleFactor: 2, hasTouch: true });
+  const page = await browser.newPage({ viewport: { width: 400, height: 860 }, deviceScaleFactor: 2, hasTouch: true, ...(timezoneId ? { timezoneId } : {}) });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && errors.push(m.text()));
@@ -483,6 +484,16 @@ const [base, token, out, cardJs] = process.argv.slice(2);
   await expect(/Timer started/, "started from the suggestion");
   await expect(/Mark done · <1 min/, "its details open with the timer running");
   await click("#dlg [data-action=timer-cancel]");
+  // A job in an open session comes first, due or not, saying which session.
+  const pickId = await card.evaluate((el) => el._data.jobs.find((j) => !["due", "needed", "in_progress"].includes(j.status) && j.estimate_minutes && j.estimate_minutes <= 60)?.id);
+  if (!pickId) throw new Error("no job that isn't due to put in a session");
+  await card.evaluate((el, id) => el._call("start_session", { name: "Quick tidy", jobs: [id] }), pickId);
+  await mount({ show: "suggest" });
+  await click('[data-action=suggest][data-min="60"]');
+  await expect(/In 1 hour, how about:[\s\S]*In Quick tidy/, "the session's job suggested first");
+  if ((await card.locator(".sg-job").getAttribute("data-id")) !== pickId) throw new Error("session job not first");
+  await shot("14b-suggest-session");
+  await card.evaluate((el) => el._call("end_session", { session: el._data.sessions.find((x) => x.name === "Quick tidy").id }));
 
   console.log(JSON.stringify({ ok: true, errors }));
   await browser.close();

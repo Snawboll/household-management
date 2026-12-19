@@ -70,6 +70,7 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
     out.mkdir(parents=True, exist_ok=True)
     proc = await asyncio.create_subprocess_exec(
         "node", str(ROOT / "tests" / "e2e" / "drive.js"), base, hass_access_token, str(out), str(CARD),
+        hass.config.time_zone,  # the browser keeps HA's day, as at home
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
@@ -102,7 +103,8 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
     assert hass.states.get("sensor.clean_the_windows") is not None  # one tap on Delete only asks
     model = hass.config_entries.async_entries(DOMAIN)[0].runtime_data.model
     # Sessions and once-off jobs, from the card.
-    log = model.data["session_log"][-1]
+    log = next(x for x in model.data["session_log"] if x["name"] == "Saturday morning")
+    assert model.data["session_log"][-1]["name"] == "Quick tidy"  # the suggest check's session
     assert log["name"] == "Saturday morning" and [d["name"] for d in log["done"]] == ["Vacuum the couch"]
     assert log["not_done"] == ["Clean the windows"] and log["available_minutes"] == 60
     plain, room = sorted(model.sessions.values(), key=lambda x: x["sticky"])

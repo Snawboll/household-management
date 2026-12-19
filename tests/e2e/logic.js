@@ -80,6 +80,25 @@ const [cardJs] = process.argv.slice(2);
       eq(L.suggestJobs(jobs, 5, "person.sam").map((j) => j.name), ["Sam's next", "Nobody's"]);
       eq(L.suggestJobs(jobs, 5, null).length, 3);
     });
+    check("BR-UI-17 open sessions first, ordinary before room, due or not", () => {
+      const jobs = [
+        job({ id: "late", name: "Late", status: "due", days_until_due: -5, estimate_minutes: 5 }),
+        job({ id: "notdue", name: "Not due yet", status: "done", days_until_due: 20, estimate_minutes: 5 }),
+        job({ id: "unest", name: "Session unestimated", status: "done", days_until_due: 20 }),
+        job({ id: "room", name: "Room job", kind: "once", status: "needed", raised_days: 3, estimate_minutes: 5 }),
+        job({ id: "ticked", name: "Ticked", status: "due", days_until_due: -1, estimate_minutes: 5 }),
+        job({ id: "long", name: "Too long", status: "done", days_until_due: 9, estimate_minutes: 60 }),
+        job({ id: "sams", name: "Sam's", status: "done", days_until_due: 9, estimate_minutes: 5, assignee: "person.sam" }),
+      ];
+      const sessions = [
+        { id: "r", name: "Bedroom", sticky: true, jobs: [{ id: "room", done: false }] },
+        { id: "s", name: "Saturday", sticky: false, jobs: [{ id: "unest", done: false }, { id: "notdue", done: false },
+          { id: "ticked", done: true }, { id: "long", done: false }, { id: "sams", done: false }] },
+      ];
+      eq(L.suggestJobs(jobs, 15, "person.alex", sessions).map((j) => j.name),
+        ["Not due yet", "Session unestimated", "Room job", "Late", "Ticked"]);
+      eq(L.suggestJobs(jobs, 15, null, []).map((j) => j.name), ["Late", "Room job", "Ticked"]);
+    });
     check("BR-UI-17 nothing waiting on a stage or already done", () => {
       const later = new Date(Date.now() + 3600000).toISOString();
       eq(L.suggestJobs([
