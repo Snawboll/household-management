@@ -90,8 +90,8 @@ New jobs start spread out over their first interval rather than all due at once 
 does the same for older never-done jobs), and a job only turns red once it's late by a quarter of its
 interval. Tap a section header to fold it away. `show: session` has **＋ Session**: name it, say how
 long you've got, and pick jobs room by room, with a hint for which fit, or stick it to a room.
-`show: rooms` shows just the sticky room sessions. `show: suggest` is a small card for a hub: pick how long you've got,
-and it suggests one job that fits, starting with what's in an open session, with **Another** and **▶ Start** (its timer).
+`show: rooms` shows just the sticky room sessions. `show: suggest` is one row for a hub: the next job to do (what's in an open session first,
+then the most overdue), with ↻ for another, ▶ to start its timer and ✓ for done.
 
 The full behaviour is in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 

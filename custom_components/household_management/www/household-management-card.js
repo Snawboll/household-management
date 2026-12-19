@@ -3,7 +3,7 @@
  * Coming up / Later view, with a filter bar) and sessions (named lists of jobs to
  * do in one go; a sticky session belongs to a room and stays open until ended).
  * `show: regular`, `show: session` or `show: rooms` (sticky sessions) shows one
- * part; `show: suggest` suggests one job for the time you have; the default shows jobs and any open sessions. `owner: person.x` shows
+ * part; `show: suggest` shows the next job to do in one row; the default shows jobs and any open sessions. `owner: person.x` shows
  * that person's jobs only (`include_unowned: true` adds jobs nobody owns).
  * Jobs are recurring (due every N days), ad hoc (raised when needed, idle once
  * done) or once-off (needed until done, then gone a week later), and may have
@@ -24,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.23.0";
+const VERSION = "0.24.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -136,20 +136,15 @@ function matchesFilter(j, f, text, names) {
   return words.every((w) => hay.includes(w));
 }
 
-// BR-UI-17: jobs to suggest for the time there is, best first. First what's not ticked
-// in an open session (ordinary sessions before room ones), due or not; then what's to
-// do. Either way: not waiting on a stage; someone's own or nobody's when `me` is known
-// (anyone's on a shared login); estimated to fit, most overdue (or longest raised)
-// first, then those with no estimate.
-const SUGGEST_MINUTES = [5, 15, 30, 60];
-function suggestJobs(jobs, minutes, me, sessions = []) {
+// BR-UI-17: the next job to do, best first. First what's not ticked in an open session
+// (ordinary sessions before room ones), due or not; then what's to do. Either way: not
+// waiting on a stage; someone's own or nobody's when `me` is known (anyone's on a shared
+// login); most overdue (or longest raised) first, those with no estimate after.
+function suggestJobs(jobs, me, sessions = []) {
   const mine = (j) => !waiting(j) && (!me || !who(j) || who(j) === me);
   const late = (j) => (j.days_until_due ?? -(j.raised_days ?? 0));
   const order = (a, b) => late(a) - late(b) || a.name.localeCompare(b.name);
-  const best = (list) => [
-    ...list.filter((j) => j.estimate_minutes && j.estimate_minutes <= minutes).sort(order),
-    ...list.filter((j) => !j.estimate_minutes).sort(order),
-  ];
+  const best = (list) => [...list.filter((j) => j.estimate_minutes).sort(order), ...list.filter((j) => !j.estimate_minutes).sort(order)];
   const byId = new Map(jobs.map((j) => [j.id, j]));
   const inSession = (sticky) => sessions.filter((s) => !!s.sticky === sticky)
     .flatMap((s) => s.jobs.filter((e) => !e.done).map((e) => byId.get(e.id)))
@@ -278,15 +273,13 @@ const STYLE = `
   .rt .tick { width: 36px; height: 36px; flex: none; }
   .rt .tick.add { color: var(--primary-color); border-color: var(--primary-color); font-weight: 700; }
   .rt .tick.in-other { opacity: .35; }
-  .sg { padding: 4px 8px 8px; }
-  .sg .row2 { display: flex; gap: 8px; }
-  .sg .row2 .btn { flex: 1; }
-  .sg .row2 .btn.ok { flex: 2; }
-  .sg-q { color: var(--secondary-text-color); margin: 4px 0 10px; }
-  .sg-job { padding: 14px; border-radius: 12px; background: var(--secondary-background-color, #eef1f4); cursor: pointer; margin-bottom: 10px; }
-  .sg-job .name { font-size: 1.2em; font-weight: 500; }
-  .sg-job .act-w { display: block; font-size: .65em; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--primary-color); }
-  .sg-job .sub { color: var(--secondary-text-color); font-size: .9em; margin-top: 2px; }
+  .sg { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 16px; min-height: 56px; }
+  .sg-main { flex: 1; min-width: 0; cursor: pointer; }
+  .sg-name { font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .sg-next { font-size: .7em; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--primary-color); margin-right: 4px; }
+  .sg-sub { color: var(--secondary-text-color); font-size: .85em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sg-b { flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--secondary-background-color, #eef1f4); font-size: 1.1em; }
+  .sg-b.ok { background: var(--success-color, #43a047); color: #fff; }
   .pickbar { position: sticky; top: calc(var(--header-height, 0px) + 8px); z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px;
     margin: 0 8px 8px; padding: 8px 8px 8px 14px; border-radius: 12px; background: var(--primary-color); color: var(--text-primary-color, #fff); }
   .pickbar .btn { background: var(--card-background-color, #fff); color: var(--primary-text-color); }
@@ -430,7 +423,7 @@ class HouseholdManagementCard extends HTMLElement {
   }
 
   getCardSize() {
-    return this._config?.show === "suggest" ? 3 : 8;
+    return this._config?.show === "suggest" ? 1 : 8;
   }
 
   getGridOptions() {
@@ -848,34 +841,26 @@ class HouseholdManagementCard extends HTMLElement {
   }
 
   _renderSuggest() {
-    // BR-UI-17: pick the time there is, get one job that fits; Another, or Start its timer.
+    // BR-UI-17: one row for a hub, the next job to do: tap for its details, ↻ another,
+    // ▶ start its timer, ✓ done.
     const root = this.shadowRoot;
-    root.getElementById("title").textContent = this._config?.title || "Suggest a job";
-    root.getElementById("new-job").hidden = true;
-    root.getElementById("new-session").hidden = true;
+    root.querySelector(".top").hidden = true;
     root.getElementById("search").hidden = true;
-    const sg = this._sg || {};
+    const sessions = this._data.sessions || [];
+    const list = suggestJobs(this._data.jobs, this._me(), sessions);
+    const j = list.length ? list[(this._sgIndex || 0) % list.length] : null;
     let html;
-    if (!sg.minutes) {
-      html = `<div class="sg"><div class="sg-q">How long have you got?</div>
-        <div class="seg" role="group" aria-label="Time you have">${SUGGEST_MINUTES.map((m) =>
-          `<button type="button" data-action="suggest" data-min="${m}">${m < 60 ? `${m} min` : "1 h"}</button>`).join("")}</div></div>`;
-    } else {
-      const sessions = this._data.sessions || [];
-      const list = suggestJobs(this._data.jobs, sg.minutes, this._me(), sessions);
-      const j = list.length ? list[(sg.index || 0) % list.length] : null;
-      const when = sg.minutes < 60 ? `${sg.minutes} min` : "1 hour";
-      html = !j
-        ? `<div class="sg"><div class="sg-q">Nothing to do that fits in ${when}. Nice.</div>
-            <div class="row2"><button class="btn" data-action="suggest-back">Change time</button></div></div>`
-        : `<div class="sg"><div class="sg-q">In ${when}, how about:</div>
-            <div class="sg-job" data-action="job-details" data-id="${esc(j.id)}" role="button" tabindex="0">
-              <div class="name">${this._tileName(j)}${this._initials(who(j))}</div>
-              <div class="sub">${esc([j.estimate_minutes ? estText(j.estimate_minutes) : "time unknown", j.status === "in_progress" ? stageText(j) : j.days_until_due != null ? dueOf(j) : j.kind === "once" ? addedText(j.raised_days) : raisedText(j.raised_days), j.room].filter(Boolean).join(" · "))}</div>
-              ${(() => { const s = sessions.find((x) => x.jobs.some((e) => e.id === j.id && !e.done)); return s ? `<div class="sub">📋 In ${esc(s.name)}</div>` : ""; })()}</div>
-            <div class="row2"><button class="btn" data-action="suggest-back">Change time</button>
-              ${list.length > 1 ? `<button class="btn" data-action="suggest-next">Another</button>` : ""}
-              <button class="btn ok" data-action="suggest-start" data-id="${esc(j.id)}">▶ Start</button></div></div>`;
+    if (!j) html = `<div class="sg"><div class="sg-main"><div class="sg-name">Nothing to do. Nice.</div></div></div>`;
+    else {
+      const s = sessions.find((x) => x.jobs.some((e) => e.id === j.id && !e.done));
+      const sub = [j.estimate_minutes ? estText(j.estimate_minutes) : "time unknown", s ? `📋 In ${s.name}` : j.status === "in_progress" ? stageText(j) : j.days_until_due != null ? dueOf(j) : j.kind === "once" ? addedText(j.raised_days) : raisedText(j.raised_days)];
+      html = `<div class="sg">
+        <div class="sg-main" data-action="job-details" data-id="${esc(j.id)}" role="button" tabindex="0">
+          <div class="sg-name"><span class="sg-next">Next</span> ${esc(j.name)}${this._initials(who(j))}</div>
+          <div class="sg-sub">${esc(sub.filter(Boolean).join(" · "))}</div></div>
+        ${list.length > 1 ? `<button class="sg-b" data-action="suggest-next" title="Another" aria-label="Suggest another">↻</button>` : ""}
+        <button class="sg-b" data-action="suggest-start" data-id="${esc(j.id)}" title="Start timer" aria-label="Start the timer on ${esc(j.name)}">▶</button>
+        <button class="sg-b ok" data-action="done" data-id="${esc(j.id)}" title="${j.stage_count ? esc(j.stage_name) : "Done"}" aria-label="Done: ${esc(j.name)}">✓</button></div>`;
     }
     root.getElementById("body").innerHTML = html;
   }
@@ -1239,20 +1224,12 @@ class HouseholdManagementCard extends HTMLElement {
         this._filter = { show: "all" };
         this._saveFilter();
         return this._render();
-      case "suggest":
-        this._sg = { minutes: Number(el.dataset.min), index: 0 };
-        return this._render();
       case "suggest-next":
-        this._sg = { ...this._sg, index: (this._sg?.index || 0) + 1 };
-        return this._render();
-      case "suggest-back":
-        this._sg = null;
+        this._sgIndex = (this._sgIndex || 0) + 1;
         return this._render();
       case "suggest-start":
         if (await this._call("start_timer", { job: id })) {
           this._toast("Timer started");
-          this._sg = null;
-          this._render();
           this._detailSheet(id);
         }
         return;

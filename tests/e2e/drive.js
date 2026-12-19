@@ -468,31 +468,33 @@ if (timezoneId) process.env.TZ = timezoneId; // dates worked out here match HA's
   await mount({ owner: "person.alex", include_unowned: true, show: "regular" });
   await row("Clear the gutters").waitFor(); // unowned included
 
-  // BR-UI-17: suggest a job for the time there is; Another; Start begins its timer.
+  // BR-UI-17: the next job in one row; ↻ another; ▶ starts its timer; ✓ marks it done.
   await mount({ show: "suggest" });
-  await expect(/Suggest a job[\s\S]*How long have you got\?/, "suggest asks for the time");
-  if (await card.locator("#new-job").isVisible()) throw new Error("＋ Job on the suggest card");
-  await click('[data-action=suggest][data-min="60"]');
-  await expect(/In 1 hour, how about:/, "a job suggested");
+  await expect(/Next/, "a job suggested");
+  if (await card.locator(".top").isVisible()) throw new Error("header on the suggest card");
   await shot("14-suggest");
-  const first = await card.locator(".sg-job .name").textContent();
+  const first = await card.locator(".sg-main").getAttribute("data-id");
   if (await card.locator("[data-action=suggest-next]").count()) {
     await click("[data-action=suggest-next]");
-    if ((await card.locator(".sg-job .name").textContent()) === first) throw new Error("Another showed the same job");
+    if ((await card.locator(".sg-main").getAttribute("data-id")) === first) throw new Error("Another showed the same job");
   }
   await click("[data-action=suggest-start]");
   await expect(/Timer started/, "started from the suggestion");
   await expect(/Mark done · <1 min/, "its details open with the timer running");
   await click("#dlg [data-action=timer-cancel]");
-  // A job in an open session comes first, due or not, saying which session.
-  const pickId = await card.evaluate((el) => el._data.jobs.find((j) => !["due", "needed", "in_progress"].includes(j.status) && j.estimate_minutes && j.estimate_minutes <= 60)?.id);
+  // A job in an open session comes first, due or not, saying which session; ✓ ticks it off there.
+  const keep = ["Clear the gutters", "Clean the windows", "Wipe out the fridge", "Vacuum the couch"];
+  const pickId = await card.evaluate((el, keep) => el._data.jobs.find((j) => !["due", "needed", "in_progress"].includes(j.status) && !j.stage_count && !keep.includes(j.name))?.id, keep);
   if (!pickId) throw new Error("no job that isn't due to put in a session");
   await card.evaluate((el, id) => el._call("start_session", { name: "Quick tidy", jobs: [id] }), pickId);
   await mount({ show: "suggest" });
-  await click('[data-action=suggest][data-min="60"]');
-  await expect(/In 1 hour, how about:[\s\S]*In Quick tidy/, "the session's job suggested first");
-  if ((await card.locator(".sg-job").getAttribute("data-id")) !== pickId) throw new Error("session job not first");
+  await expect(/Next[\s\S]*📋 In Quick tidy/, "the session's job suggested first");
+  if ((await card.locator(".sg-main").getAttribute("data-id")) !== pickId) throw new Error("session job not first");
   await shot("14b-suggest-session");
+  await click(".sg-b.ok");
+  await expect(/✓ /, "done from the suggestion");
+  await page.waitForFunction((id) => document.querySelector("household-management-card").shadowRoot.querySelector(".sg-main")?.dataset.id !== id, pickId);
+  if (!(await card.evaluate((el) => el._data.sessions.find((x) => x.name === "Quick tidy").jobs[0].done))) throw new Error("not ticked in its session");
   await card.evaluate((el) => el._call("end_session", { session: el._data.sessions.find((x) => x.name === "Quick tidy").id }));
 
   console.log(JSON.stringify({ ok: true, errors }));
