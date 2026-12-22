@@ -109,6 +109,14 @@
         "object": {
           "name": "Object",
           "description": "What the action is done to, such as Oven: the short name on the card's tiles. Empty clears it."
+        },
+        "schedule_rule": {
+          "name": "Schedule",
+          "description": "Needs Fixed schedules on. Weekly on some days, every 1 to 4 weeks (FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH), monthly on a day 1 to 28 or -1 for the last (FREQ=MONTHLY;BYMONTHDAY=1), or monthly on the first to fourth or last weekday (FREQ=MONTHLY;BYDAY=1SA). Empty goes back to every so many days."
+        },
+        "active_months": {
+          "name": "Months",
+          "description": "Needs Seasons on. The months (1 to 12) a recurring job is in season. Empty for all year."
         }
       }
     },
@@ -171,6 +179,14 @@
         "object": {
           "name": "Object",
           "description": "What the action is done to, such as Oven: the short name on the card's tiles. Empty clears it."
+        },
+        "schedule_rule": {
+          "name": "Schedule",
+          "description": "Needs Fixed schedules on. Weekly on some days, every 1 to 4 weeks (FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH), monthly on a day 1 to 28 or -1 for the last (FREQ=MONTHLY;BYMONTHDAY=1), or monthly on the first to fourth or last weekday (FREQ=MONTHLY;BYDAY=1SA). Empty goes back to every so many days."
+        },
+        "active_months": {
+          "name": "Months",
+          "description": "Needs Seasons on. The months (1 to 12) a recurring job is in season. Empty for all year."
         }
       }
     },
@@ -552,11 +568,15 @@
         "description": "Optional features to try out, all off to start with. Use the Feedback button on the jobs card to say how they're going.",
         "data": {
           "feedback_list": "Feedback list",
-          "undo": "Undo a Done"
+          "undo": "Undo a Done",
+          "fixed_schedule": "Fixed schedules",
+          "seasons": "Seasons"
         },
         "data_description": {
           "feedback_list": "The to-do list notes from the card's Feedback button go to: one item per feature.",
-          "undo": "Put a job back if it was marked done by mistake: Undo on the card for a few seconds, and on the job's details for 24 hours."
+          "undo": "Put a job back if it was marked done by mistake: Undo on the card for a few seconds, and on the job's details for 24 hours.",
+          "fixed_schedule": "A recurring job can follow the calendar, like every Tuesday or the first Saturday of the month, instead of so many days after it was last done.",
+          "seasons": "A recurring job can be limited to some months, like October to March. Out of season it rests until the season starts."
         }
       }
     }

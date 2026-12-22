@@ -137,3 +137,34 @@ async def test_undo_done_through_actions(hass, entry, hass_admin_user):  # BR-UN
     assert sorted(j["name"] for j in r["jobs"]) == ["Dust", "Vacuum"]
     with pytest.raises(ServiceValidationError, match="No job labelled"):
         await call(hass, "undo_done", label=label)
+
+
+async def test_schedule_and_season_through_actions(hass, entry):  # BR-SCHED-01/05, BR-SEASON-01/03, BR-FEAT-03
+    # Off: refused, and the sensor has none of their attributes.
+    with pytest.raises(ServiceValidationError, match="Fixed schedules is switched off"):
+        await call(hass, "add_job", name="Bins", schedule_rule="FREQ=WEEKLY;BYDAY=TU")
+    with pytest.raises(ServiceValidationError, match="Seasons is switched off"):
+        await call(hass, "add_job", name="Bins", every_days=7, active_months=[10])
+    assert entry.runtime_data.model.find_job("Bins") is None
+    await call(hass, "add_job", name="Mop", every_days=7)
+    await hass.async_block_till_done()
+    assert "schedule_text" not in hass.states.get("sensor.mop").attributes
+    assert "in_season" not in hass.states.get("sensor.mop").attributes
+
+    await _switch(hass, entry, fixed_schedule=True, seasons=True)
+    # A schedule sets how often; a bad one adds nothing.
+    with pytest.raises(ServiceValidationError, match="isn't a schedule"):
+        await call(hass, "add_job", name="Bins", schedule_rule="FREQ=DAILY")
+    assert entry.runtime_data.model.find_job("Bins") is None
+    await call(hass, "add_job", name="Bins", schedule_rule="freq=weekly;byday=tu", active_months=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+    await hass.async_block_till_done()
+    attrs = hass.states.get("sensor.bins").attributes
+    assert attrs["schedule_rule"] == "FREQ=WEEKLY;BYDAY=TU" and attrs["schedule_text"] == "Every Tue"
+    assert attrs["every_days"] == 7 and attrs["active_months"] == [] and attrs["in_season"] is None
+    await call(hass, "update_job", job="Mop", active_months=[(dt_util.now().month % 12) + 1])
+    await hass.async_block_till_done()
+    attrs = hass.states.get("sensor.mop").attributes
+    assert attrs["in_season"] is False and attrs["season_starts"].endswith("-01")
+    # Back to every so many days.
+    await call(hass, "update_job", job="Bins", schedule_rule=None, every_days=10)
+    assert entry.runtime_data.model.find_job("Bins")["schedule_rule"] is None

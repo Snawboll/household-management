@@ -18,6 +18,8 @@ class Feature:
 
 FEATURES: dict[str, Feature] = {
     "undo": Feature("Undo a Done", "Put a job back if it was marked done by mistake (BR-UNDO)."),
+    "fixed_schedule": Feature("Fixed schedules", "A recurring job on set days, like every Tuesday (BR-SCHED)."),
+    "seasons": Feature("Seasons", "A recurring job only in some months, like October to March (BR-SEASON)."),
 }
 
 # The feedback item for the switches themselves (BR-FEAT-04).

@@ -1,5 +1,13 @@
 add_job:
   fields:
+    schedule_rule:
+      example: "FREQ=WEEKLY;BYDAY=TU"
+      selector:
+        text:
+    active_months:
+      example: "[10, 11, 12, 1, 2, 3]"
+      selector:
+        object:
     name:
       required: true
       example: "Change the sheets"
@@ -78,6 +86,14 @@ add_job:
         text:
 update_job:
   fields:
+    schedule_rule:
+      example: "FREQ=WEEKLY;BYDAY=TU"
+      selector:
+        text:
+    active_months:
+      example: "[10, 11, 12, 1, 2, 3]"
+      selector:
+        object:
     job:
       required: true
       example: "Change the sheets"

@@ -1014,3 +1014,147 @@ def test_undo_done_feature_off(model):  # BR-UNDO-04, feature off: undo
     model.add_job("Mop", 7)
     model.complete_job("Mop")
     assert model.describe_job(model.find_job("Mop"))["can_undo"] is False
+
+
+# ------------------------------------------------------------------ fixed schedules (BR-SCHED)
+# The clock starts on Thursday 3 Dec 2026.
+
+@pytest.fixture
+def sched(model):
+    model.features = frozenset({"fixed_schedule"})
+    return model
+
+
+def test_schedule_rules_and_text():  # BR-SCHED-02/03/05
+    for rule, text, gap in (
+        ("FREQ=WEEKLY;BYDAY=TU", "Every Tue", 7),
+        ("RRULE:freq=weekly;interval=2;byday=TH,MO", "Every 2 weeks on Mon, Thu", 7),
+        ("FREQ=WEEKLY;BYDAY=MO,WE,FR", "Every Mon, Wed, Fri", 2),
+        ("FREQ=MONTHLY;BYMONTHDAY=1", "Monthly on the 1st", 30),
+        ("FREQ=MONTHLY;BYMONTHDAY=-1", "Monthly on the last day", 30),
+        ("FREQ=MONTHLY;BYDAY=1SA", "Monthly on the first Sat", 30),
+        ("FREQ=MONTHLY;BYDAY=-1FR", "Monthly on the last Fri", 30),
+    ):
+        assert m.rule_text(rule) == text and m.rule_gap(rule) == gap
+    for bad in ("FREQ=DAILY", "FREQ=WEEKLY", "FREQ=WEEKLY;INTERVAL=5;BYDAY=MO", "FREQ=MONTHLY;BYMONTHDAY=30",
+                "FREQ=MONTHLY;BYDAY=5SA", "FREQ=WEEKLY;BYDAY=XX", "FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=1", "nonsense"):
+        with pytest.raises(m.HouseholdError, match="isn't a schedule"):
+            m.parse_rule(bad)
+
+
+def test_fixed_schedule_due_dates(sched, clock):  # BR-SCHED-01/03/04
+    job = sched.add_job("Bins", 3)
+    sched.update_job("Bins", schedule_rule="FREQ=WEEKLY;BYDAY=TU")
+    assert job["every_days"] == 7 and job["due_override"] is None
+    assert sched.next_due(job) == date(2026, 12, 8)  # never done: the next Tuesday
+    sched.complete_job("Bins")  # Thursday: counts for nothing, next is Tuesday
+    assert sched.next_due(job) == date(2026, 12, 8)
+    clock.advance(4)  # Monday, a day early: counts for Tuesday
+    sched.complete_job("Bins")
+    assert sched.next_due(job) == date(2026, 12, 15)
+    clock.advance(1)  # on the day
+    sched.complete_job("Bins")
+    assert sched.next_due(job) == date(2026, 12, 15)
+    clock.advance(16)  # Thu 24 Dec: two missed, due from the first
+    assert sched.status(job) == m.DUE and sched.next_due(job) == date(2026, 12, 15) and sched.is_overdue(job)
+    clock.advance(1)  # done late: next is the coming Tuesday
+    sched.complete_job("Bins")
+    assert sched.next_due(job) == date(2026, 12, 29)
+
+
+def test_fixed_schedule_monthly_and_fortnightly(sched, clock):  # BR-SCHED-04
+    job = sched.add_job("Mow", 14)
+    sched.update_job("Mow", schedule_rule="FREQ=MONTHLY;BYDAY=1SA")
+    assert sched.next_due(job) == date(2026, 12, 5)
+    clock.advance(2)
+    sched.complete_job("Mow")
+    assert sched.next_due(job) == date(2027, 1, 2)
+    fort = sched.add_job("Sheets", 7)
+    sched.update_job("Sheets", schedule_rule="FREQ=WEEKLY;INTERVAL=2;BYDAY=MO")
+    # Weeks count from the Monday of the week it was set: 30 Nov, 14 Dec, ...
+    assert sched.next_due(fort) == date(2026, 12, 14)
+
+
+def test_fixed_schedule_with_skip_snooze_and_set_date(sched, clock):  # BR-SCHED-06
+    job = sched.add_job("Bins", 7)
+    sched.update_job("Bins", schedule_rule="FREQ=WEEKLY;BYDAY=TU")
+    sched.skip_job("Bins")
+    assert sched.next_due(job) == date(2026, 12, 15)
+    sched.snooze_job("Bins", 2)
+    assert sched.next_due(job) == date(2026, 12, 17)
+    sched.set_due_date("Bins", date(2026, 12, 10))
+    assert sched.next_due(job) == date(2026, 12, 10)
+    sched.complete_job("Bins")  # done: back to the schedule
+    assert sched.next_due(job) == date(2026, 12, 8)
+
+
+def test_fixed_schedule_across_daylight_saving(sched, clock):  # BR-SCHED-04
+    # Weekly on Sunday through the first Sunday of April, when clocks go back.
+    clock.t = datetime(2027, 3, 28, 9, 0, tzinfo=AEST)
+    job = sched.add_job("Bins", 7)
+    sched.update_job("Bins", schedule_rule="FREQ=WEEKLY;BYDAY=SU")
+    sched.complete_job("Bins")
+    assert sched.next_due(job) == date(2027, 4, 4)
+    clock.t = datetime(2027, 4, 4, 23, 30, tzinfo=timezone(timedelta(hours=10)))
+    sched.complete_job("Bins")
+    assert sched.next_due(job) == date(2027, 4, 11)
+
+
+def test_fixed_schedule_off(model, clock):  # BR-SCHED-07, feature off: fixed_schedule
+    job = model.add_job("Bins", 7)
+    model.features = frozenset({"fixed_schedule"})
+    model.update_job("Bins", schedule_rule="FREQ=WEEKLY;BYDAY=TU")
+    model.features = frozenset()
+    model.complete_job("Bins")
+    assert model.next_due(job) == date(2026, 12, 10)  # rolls 7 days as before
+    assert job["schedule_rule"] == "FREQ=WEEKLY;BYDAY=TU"  # kept for when it's on again
+    assert model.describe_job(job)["schedule_text"] is None
+
+
+# ------------------------------------------------------------------ seasons (BR-SEASON)
+
+@pytest.fixture
+def seasons(model):
+    model.features = frozenset({"seasons"})
+    return model
+
+
+def test_season_moves_due_dates(seasons, clock):  # BR-SEASON-01/02/03
+    job = seasons.add_job("Clean the pool", 7, last_done=clock.now() - timedelta(days=1))
+    seasons.update_job("Clean the pool", active_months=[10, 11, 12, 1, 2, 3])  # wraps the year end
+    assert job["active_months"] == [1, 2, 3, 10, 11, 12]
+    assert seasons.next_due(job) == date(2026, 12, 9)  # in season
+    d = seasons.describe_job(job)
+    assert d["in_season"] is True and d["season_starts"] is None
+    clock.t = datetime(2027, 3, 29, 9, 0, tzinfo=AEST)
+    seasons.complete_job("Clean the pool")
+    assert seasons.next_due(job) == date(2027, 10, 1)  # 5 Apr is out of season
+    clock.advance(3)  # 1 Apr
+    d = seasons.describe_job(job)
+    assert d["status"] == m.DONE and d["in_season"] is False and d["season_starts"] == "2027-10-01"
+    with pytest.raises(m.HouseholdError, match="1 \\(January\\) to 12"):
+        seasons.update_job("Clean the pool", active_months=[0, 13])
+    seasons.update_job("Clean the pool", active_months=list(range(1, 13)))
+    assert job["active_months"] == []  # all year
+
+
+def test_season_with_schedule_skip_and_coming_due(model, clock, events):  # BR-SEASON-02/04
+    model.features = frozenset({"seasons", "fixed_schedule"})
+    clock.t = datetime(2027, 3, 1, 9, 0, tzinfo=AEST)
+    job = model.add_job("Mow", 7, lead_days=3)
+    model.update_job("Mow", schedule_rule="FREQ=MONTHLY;BYDAY=1SA", active_months=[10, 11, 12, 1, 2, 3])
+    assert model.next_due(job) == date(2027, 3, 6)
+    model.skip_job("Mow")  # to 3 Apr, out of season: the first Saturday in season
+    assert model.next_due(job) == date(2027, 10, 2)
+    clock.t = datetime(2027, 9, 29, 9, 0, tzinfo=AEST)
+    model.check_coming_due()
+    assert events[-1][0] == m.EVENT_COMING_DUE and events[-1][1]["next_due"] == "2027-10-02"
+
+
+def test_seasons_off(model, clock):  # BR-SEASON-05, feature off: seasons
+    model.features = frozenset({"seasons"})
+    job = model.add_job("Clean the pool", 7, last_done=clock.now())
+    model.update_job("Clean the pool", active_months=[6])
+    model.features = frozenset()
+    assert model.next_due(job) == date(2026, 12, 10) and job["active_months"] == [6]
+    assert model.describe_job(job)["in_season"] is None

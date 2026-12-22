@@ -106,6 +106,22 @@ const [cardJs] = process.argv.slice(2);
         job({ name: "Done", status: "done", estimate_minutes: 5, last_done: today }),
       ], null), []);
     });
+    // BR-SCHED-02: the editor's schedule choices to and from an RRULE.
+    check("BR-SCHED-02 schedules round-trip", () => {
+      for (const rule of ["FREQ=WEEKLY;BYDAY=TU", "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH", "FREQ=MONTHLY;BYMONTHDAY=-1", "FREQ=MONTHLY;BYDAY=1SA", "FREQ=MONTHLY;BYDAY=-1FR"]) {
+        eq(L.ruleString(L.parseRule(rule)), rule);
+      }
+      eq(L.parseRule(null).type, "every");
+      eq(L.ruleString({ type: "every" }), null);
+    });
+    // BR-SEASON-03: the season as words.
+    check("BR-SEASON-03 season text", () => {
+      eq(L.seasonText({ in_season: true, active_months: [1, 2, 3, 10, 11, 12] }), "Oct–Mar only");
+      eq(L.seasonText({ in_season: false, active_months: [6, 7, 8] }), "Jun–Aug only");
+      eq(L.seasonText({ in_season: true, active_months: [1, 6] }), "Jan, Jun only");
+      eq(L.seasonText({ in_season: false, active_months: [7] }), "Jul only");
+      eq(L.seasonText({ in_season: null, active_months: [6] }), ""); // switched off
+    });
     // BR-JOB-11: who's doing it next time counts as the person, ahead of the owner.
     check("BR-JOB-11 the next-time person is who the job belongs to", () => {
       const c = job({ name: "Mop", owner: "person.alex", assignee: "person.sam" });

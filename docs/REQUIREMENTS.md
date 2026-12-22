@@ -167,6 +167,28 @@ Optional features are tried out behind a switch, then either become part of the 
 | BR-UNDO-03 | With `label` in place of `job`, every job with that label whose Done can still be undone; refused if there's none. |
 | BR-UNDO-04 | On the card, a Done's message ("✓ Mop · next Mon, 28 Dec") has **Undo** for 8 seconds, and the job's details have **↩ Undo done** while it can be undone. Switched off: neither shows, and `undo_done` is refused (BR-FEAT-03). |
 
+## Fixed schedules (BR-SCHED, switch: Fixed schedules)
+
+| ID | Requirement |
+|---|---|
+| BR-SCHED-01 | A recurring job can follow the calendar instead of repeating so many days after it was done: `add_job` / `update_job` take `schedule_rule` (empty goes back to every so many days). A new schedule replaces any set date and counts from the week it was set. Only a recurring job can have one. |
+| BR-SCHED-02 | The schedules (RRULE, case ignored): weekly on one or more days, every 1 to 4 weeks (`FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH`); monthly on a day, 1 to 28 or the last (`FREQ=MONTHLY;BYMONTHDAY=1`, `=-1`); monthly on the first to fourth or last weekday (`FREQ=MONTHLY;BYDAY=1SA`, `-1FR`). Anything else is refused ("… isn't a schedule"). The card's editor offers them as **Repeats**: every so many days, on set days of the week (day chips and every 1–4 weeks), on a date each month, or on a weekday each month. |
+| BR-SCHED-03 | A schedule sets the job's `every_days` to its usual gap (7 × weeks ÷ days a week, or 30 for monthly), so due soon (BR-JOB-03) and overdue (BR-DUE-07) work as for any recurring job. |
+| BR-SCHED-04 | It's next due on the first occurrence after it was last done, but done in its "soon" window before an occurrence, or on the day, counts for that occurrence. Missed occurrences don't pile up: it's due from the first one missed. Never done: the next occurrence from today. Dates are days in HA's time zone, so clock changes don't move them. |
+| BR-SCHED-05 | `sensor.<job>` has `schedule_rule` and `schedule_text` ("Every Tue", "Every 2 weeks on Mon, Thu", "Monthly on the 1st", "Monthly on the last day", "Monthly on the first Sat"), which the details show in place of "Weekly". |
+| BR-SCHED-06 | A set date, skip or snooze still wins until it's next done (BR-SKIP). Skip moves it to the occurrence after the one due (or after today, if that's past). |
+| BR-SCHED-07 | Switched off: the schedule is kept but ignored (the job repeats every `every_days` as before), the attributes and editor fields aren't there, and setting one is refused (BR-FEAT-03). |
+
+## Seasons (BR-SEASON, switch: Seasons)
+
+| ID | Requirement |
+|---|---|
+| BR-SEASON-01 | A recurring job can be in season only in some months: `add_job` / `update_job` take `active_months` (1–12; none, or all twelve, is all year). The card's editor has twelve month chips. A season can wrap the year end (October to March). |
+| BR-SEASON-02 | A due date out of season, a set, skipped or snoozed one included, moves to the 1st of the next month in season (on a fixed schedule, its first occurrence from then). |
+| BR-SEASON-03 | Out of season it has no state of its own: it's done until its season comes near. `sensor.<job>` has `active_months`, `in_season` and `season_starts`; the tile says "Back in Oct", and the details "Oct–Mar only". |
+| BR-SEASON-04 | Coming-due (BR-DUE-01) fires for the moved date. |
+| BR-SEASON-05 | Switched off: the months are kept but ignored, the attributes and editor chips aren't there, and setting them is refused (BR-FEAT-03). |
+
 ## Data (NFR)
 | ID | Requirement |
 |---|---|

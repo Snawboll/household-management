@@ -79,6 +79,24 @@ if (timezoneId) process.env.TZ = timezoneId;
   if (await card.locator("#dlg [data-action=undo-done]").count()) throw new Error("Undo done still offered after undoing");
   await click("#dlg [data-action=close]");
 
+  // BR-SCHED-02: the editor's schedule choices. BR-SEASON-01/03: months, and "Back in" on the tile.
+  await tile.locator(".main").click();
+  await click("#dlg [data-action=edit-job]");
+  await card.locator("#f-rule").selectOption("weekly");
+  if (!(await card.locator("#f-days").isHidden())) throw new Error("Days still shown for a weekly schedule");
+  await click('#f-days-of-week [data-day="TU"]');
+  const next = (new Date().getMonth() + 1) % 12 + 1; // next month, so it's out of season now
+  await click(`#f-months [data-month="${next}"]`);
+  await shot("23-schedule-editor");
+  await click("#dlg [data-action=save-job]");
+  await expect(/Saved/, "saved with a schedule");
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  await expect(new RegExp(`Back in ${MONTHS[next - 1]}`), "out of season on the tile");
+  await tile.locator(".main").click();
+  await expect(new RegExp(`Every Tue[\\s\\S]*${MONTHS[next - 1]} only`), "the details show the schedule and season");
+  await shot("24-schedule-details");
+  await click("#dlg [data-action=close]");
+
   console.log(JSON.stringify({ ok: true, errors }));
   await browser.close();
 })().catch((e) => {

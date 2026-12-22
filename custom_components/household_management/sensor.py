@@ -89,6 +89,11 @@ class JobSensor(JobEntity, SensorEntity):
             "note": job.get("note") or None,
             "room": self.manager.area_name(job.get("area_id")),
             "job_id": job["id"],
+            # BR-SCHED-05 and BR-SEASON-03: only while the features are on.
+            **({"schedule_rule": job.get("schedule_rule"), "schedule_text": d["schedule_text"]}
+               if "fixed_schedule" in self.manager.features else {}),
+            **({"active_months": list(job.get("active_months") or []), "in_season": d["in_season"],
+                "season_starts": d["season_starts"]} if "seasons" in self.manager.features else {}),
         }
 
 

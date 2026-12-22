@@ -68,6 +68,9 @@ normal part of the integration or is dropped once it has been tried. Now:
 
 - **Undo a Done**: `undo_done` (job or label) puts a job back as it was before it was last marked done, for
   24 hours; the card offers Undo on its message and on the job's details.
+- **Fixed schedules**: `schedule_rule` on a recurring job (weekly on some days, every 1 to 4 weeks; monthly on a date
+  or on the nth weekday), in place of every so many days.
+- **Seasons**: `active_months` on a recurring job; out of season it rests until its season starts.
 
 ## The card
 

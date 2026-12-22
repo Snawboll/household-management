@@ -18,7 +18,7 @@ import voluptuous as vol
 from .const import DOMAIN
 from .features import FEATURES, SWITCHES_ITEM, feedback_item, feedback_line
 from .manager import HouseholdManager
-from .model import HouseholdModel
+from .model import HouseholdError, HouseholdModel, rule_gap
 from .people import check_person, person_for_user
 
 EVERY = vol.All(vol.Coerce(int), vol.Range(min=1, max=3650))
@@ -80,16 +80,49 @@ def _on_targets(
 def _add_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
     area = m.area_id(d.get("room"))
     owner = _owner(m, d)
+    extra = _schedule_changes(m, d)
+    if extra.get("schedule_rule") and d.get("every_days") is None:
+        d["every_days"] = _gap(extra["schedule_rule"])  # how often comes from the schedule
     last = d.get("last_done")
     if last is not None and last.tzinfo is None:
         last = last.replace(tzinfo=dt_util.get_default_time_zone())
-    job = m.run(lambda model: model.add_job(
-        d["name"], d.get("every_days"), area, owner, last, d.get("note"),
-        kind=d.get("kind") or "recurring", estimate_minutes=d.get("estimate_minutes"), raised=d.get("raised", True),
-        lead_days=d.get("lead_days"), materials=d.get("materials"), stages=d.get("stages"),
-        action=d.get("action"), object=d.get("object"),
-    ), then=lambda job: m.set_job_labels(job["id"], d["labels"]) if d.get("labels") else None)
+
+    def add(model: HouseholdModel) -> dict[str, Any]:
+        job = model.add_job(
+            d["name"], d.get("every_days"), area, owner, last, d.get("note"),
+            kind=d.get("kind") or "recurring", estimate_minutes=d.get("estimate_minutes"), raised=d.get("raised", True),
+            lead_days=d.get("lead_days"), materials=d.get("materials"), stages=d.get("stages"),
+            action=d.get("action"), object=d.get("object"),
+        )
+        if extra:
+            try:
+                model.update_job(job["id"], **extra)
+            except HouseholdError:
+                model.jobs.remove(job)  # nothing is added if its schedule is refused
+                raise
+        return job
+
+    job = m.run(add, then=lambda job: m.set_job_labels(job["id"], d["labels"]) if d.get("labels") else None)
     return {"job_id": job["id"], **_describe(m, job)}
+
+
+def _schedule_changes(m: HouseholdManager, d: dict[str, Any]) -> dict[str, Any]:
+    """BR-SCHED-01, BR-SEASON-01: a schedule or months, each only while its switch is on."""
+    changes: dict[str, Any] = {}
+    if "schedule_rule" in d:
+        m.require("fixed_schedule")
+        changes["schedule_rule"] = d["schedule_rule"] or None
+    if "active_months" in d:
+        m.require("seasons")
+        changes["active_months"] = d["active_months"] or []
+    return changes
+
+
+def _gap(rule: str) -> int:
+    try:
+        return rule_gap(rule)
+    except HouseholdError as err:
+        raise ServiceValidationError(str(err)) from err
 
 
 def _update_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
@@ -98,6 +131,7 @@ def _update_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[
                 "action", "object"):
         if key in d:
             changes[key] = d[key]  # an empty estimate, lead time or list clears it
+    changes.update(_schedule_changes(m, d))
     if "room" in d:
         changes["area_id"] = m.area_id(d["room"])
     if "owner" in d:
@@ -260,6 +294,8 @@ JOB_FIELDS = {
     vol.Optional("note"): vol.Any(None, cv.string),
     vol.Optional("action"): vol.Any(None, cv.string),
     vol.Optional("object"): vol.Any(None, cv.string),
+    vol.Optional("schedule_rule"): vol.Any(None, cv.string),  # BR-SCHED, switch Fixed schedules
+    vol.Optional("active_months"): vol.Any(None, "", [vol.All(vol.Coerce(int), vol.Range(min=1, max=12))]),  # BR-SEASON
 }
 
 SERVICES: dict[str, tuple[dict | vol.Schema, Handler]] = {

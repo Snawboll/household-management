@@ -228,6 +228,8 @@ if (timezoneId) process.env.TZ = timezoneId; // dates worked out here match HA's
   // Skip and snooze, and a heads-up lead time (BR-SKIP, BR-DUE).
   // BR-UI-08: Skip, Snooze, Done and the timer are on the details, not in the editor.
   await openEdit("Clear the gutters");
+  // BR-SCHED-07, BR-SEASON-05 (feature off: fixed_schedule, feature off: seasons): no schedule or months in the editor.
+  if (await card.locator("#f-rule, #f-months").count()) throw new Error("schedule or season fields with the features off");
   if (await card.locator("#dlg [data-action=skip]").count()) throw new Error("skip still in the editor");
   await card.locator("#f-lead").fill("7");
   await save("delete then save");

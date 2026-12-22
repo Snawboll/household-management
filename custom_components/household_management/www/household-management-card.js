@@ -24,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.26.0";
+const VERSION = "0.27.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -106,6 +106,38 @@ const KIND_LABEL = { recurring: "Recurring", adhoc: "Ad hoc", once: "Once-off" }
 // BR-TIME-01: an estimate, e.g. ~20 min, ~1 h 30 min.
 const durText = (m) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`);
 const estText = (m) => (!m ? "" : `~${durText(m)}`);
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"}`;
+const WEEKDAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+// BR-SEASON-03: "Oct–Mar" for a run of months (wrapping the year end), else the months listed.
+function seasonText(j) {
+  const ms = j.active_months || [];
+  if (j.in_season == null || !ms.length) return "";
+  const on = new Set(ms);
+  const start = ms.find((m) => !on.has(m === 1 ? 12 : m - 1));
+  if (start !== undefined) {
+    let end = start;
+    let n = 1;
+    while (on.has(end === 12 ? 1 : end + 1) && n < ms.length) { end = end === 12 ? 1 : end + 1; n++; }
+    if (n === ms.length) return start === end ? `${MONTHS[start - 1]} only` : `${MONTHS[start - 1]}–${MONTHS[end - 1]} only`;
+  }
+  return `${ms.map((m) => MONTHS[m - 1]).join(", ")} only`;
+}
+// BR-SCHED-02: the editor's schedule, read from and written to an RRULE.
+function parseRule(rule) {
+  const p = Object.fromEntries((rule || "").split(";").map((x) => x.split("=")));
+  if (p.FREQ === "WEEKLY") return { type: "weekly", interval: Number(p.INTERVAL || 1), days: (p.BYDAY || "").split(",").filter(Boolean) };
+  if (p.FREQ === "MONTHLY" && p.BYMONTHDAY) return { type: "monthday", monthday: Number(p.BYMONTHDAY) };
+  if (p.FREQ === "MONTHLY" && p.BYDAY) return { type: "nthday", nth: Number(p.BYDAY.slice(0, -2)), day: p.BYDAY.slice(-2) };
+  return { type: "every" };
+}
+function ruleString(r) {
+  if (r.type === "weekly") return `FREQ=WEEKLY${r.interval > 1 ? `;INTERVAL=${r.interval}` : ""};BYDAY=${r.days.join(",")}`;
+  if (r.type === "monthday") return `FREQ=MONTHLY;BYMONTHDAY=${r.monthday}`;
+  if (r.type === "nthday") return `FREQ=MONTHLY;BYDAY=${r.nth}${r.day}`;
+  return null;
+}
 const everyText = (n) => (n === 1 ? "Daily" : n === 7 ? "Weekly" : n === 14 ? "Fortnightly" : n % 7 === 0 ? `Every ${n / 7} weeks` : `Every ${n} days`);
 
 // ------------------------------------------------ which jobs show (BR-UI-05, BR-UI-10)
@@ -379,7 +411,7 @@ class HouseholdManagementCard extends HTMLElement {
 
   // The pure rules above, for tests.
   static get logic() {
-    return { matchesFilter, laneJobs, suggestJobs, todo, doneToday, who, SHOW_OPTIONS, DEFAULT_SHOW };
+    return { parseRule, ruleString, seasonText, matchesFilter, laneJobs, suggestJobs, todo, doneToday, who, SHOW_OPTIONS, DEFAULT_SHOW };
   }
 
   setConfig(config) {
@@ -801,6 +833,7 @@ class HouseholdManagementCard extends HTMLElement {
     else if (dated) when = j.days_until_due <= SOON_DAYS ? dueOf(j) : `Due ${fmtDay(j.next_due)}`;
     else if (once) when = addedText(j.raised_days);
     else if (adhoc) when = idle ? "Not needed" : raisedText(j.raised_days);
+    else if (j.in_season === false && j.days_until_due > SOON_DAYS) when = `Back in ${MONTHS[Number(j.season_starts.slice(5, 7)) - 1]}`; // BR-SEASON-03
     else when = j.days_until_due <= SOON_DAYS ? dueOf(j) : `Next ${fmtDay(j.next_due)}`;
     const bits = [j.timer_started ? `⏱ ${elapsed(j.timer_started)}` : "", when].filter(Boolean).map(esc);
     // A staged job's stage opens its checklist (BR-STAGE-11); the room comes last.
@@ -1452,7 +1485,7 @@ class HouseholdManagementCard extends HTMLElement {
     const person = (pid) => this._person(pid)?.name || "";
     const [chipCls, chipText] = this._statusChip(job);
     const sched = job.kind === "recurring"
-      ? [everyText(job.every_days), job.lead_days != null ? `heads-up ${plural(job.lead_days, "day")} before` : ""]
+      ? [job.schedule_text || everyText(job.every_days), seasonText(job), job.lead_days != null ? `heads-up ${plural(job.lead_days, "day")} before` : ""]
       : [KIND_LABEL[job.kind], job.kind === "adhoc" && job.status === "needed" ? raisedText(job.raised_days) : job.kind === "once" && job.status !== "done" ? addedText(job.raised_days) : ""];
     if (job.status === "in_progress") sched.push(`started ${whenText(job.round_started)}`);
     const fact = (mdi, emoji, k, v) => `<div class="fact"><span class="ic">${this._icon(mdi, emoji)}</span>
@@ -1589,6 +1622,7 @@ class HouseholdManagementCard extends HTMLElement {
         <button type="button" data-kind="recurring" class="${kind === "recurring" ? "on" : ""}" aria-pressed="${kind === "recurring"}">Recurring</button>
         <button type="button" data-kind="adhoc" class="${kind === "adhoc" ? "on" : ""}" aria-pressed="${kind === "adhoc"}">Ad hoc</button>
         <button type="button" data-kind="once" class="${kind === "once" ? "on" : ""}" aria-pressed="${kind === "once"}">Once-off</button></div>
+      ${this._scheduleFields(job, kind)}
       <div class="pair" id="f-often"${kind !== "recurring" ? " hidden" : ""}>
         <div><label for="f-every">How often</label>
           <select id="f-every">${presets.map(([n, l]) => `<option value="${n}" ${n === every ? "selected" : ""}>${l}</option>`).join("")}
@@ -1642,13 +1676,92 @@ class HouseholdManagementCard extends HTMLElement {
       }
       const adhoc = b.dataset.kind === "adhoc";
       this.shadowRoot.getElementById("f-often").hidden = b.dataset.kind !== "recurring";
+      for (const x of ["f-sched", "f-season"]) {
+        const box = this.shadowRoot.getElementById(x);
+        if (box) box.hidden = b.dataset.kind !== "recurring";
+      }
       const raised = this.shadowRoot.getElementById("f-raised-wrap");
       if (raised) raised.hidden = !adhoc;
       const helpEl = this.shadowRoot.getElementById("f-help");
       if (helpEl) helpEl.textContent = help[b.dataset.kind];
     });
+    this._wireScheduleFields();
     this.shadowRoot.getElementById("sheet").hidden = false;
     if (!job) this.shadowRoot.getElementById("f-name").focus();
+  }
+
+  _scheduleFields(job, kind) {
+    // BR-SCHED-02 and BR-SEASON-01: only while their switches are on, for recurring jobs.
+    const hide = kind !== "recurring" ? " hidden" : "";
+    let html = "";
+    if (this._has("fixed_schedule")) {
+      const r = parseRule(job?.schedule_rule);
+      const opt = (v, l, cur) => `<option value="${v}" ${String(v) === String(cur) ? "selected" : ""}>${l}</option>`;
+      html += `<div id="f-sched"${hide}>
+        <label for="f-rule">Repeats</label>
+        <select id="f-rule">${opt("every", "Every so many days after it's done", r.type)}${opt("weekly", "On set days of the week", r.type)}
+          ${opt("monthday", "On a date each month", r.type)}${opt("nthday", "On a weekday each month", r.type)}</select>
+        <div id="f-weekly" class="pick-line"${r.type === "weekly" ? "" : " hidden"}>
+          <div class="chips" id="f-days-of-week">${WEEKDAYS.map((d, i) => `<button type="button" class="btn small wd ${(r.days || []).includes(d) ? "primary" : ""}" data-day="${d}" aria-pressed="${(r.days || []).includes(d)}">${DAY_NAMES[i]}</button>`).join("")}</div>
+          <select id="f-weeks" aria-label="How many weeks">${[1, 2, 3, 4].map((n) => opt(n, n === 1 ? "Every week" : `Every ${n} weeks`, r.interval || 1)).join("")}</select></div>
+        <div id="f-monthday"${r.type === "monthday" ? "" : " hidden"}><select id="f-mday" aria-label="Day of the month">${Array.from({ length: 28 }, (_, i) => opt(i + 1, `On the ${ordinal(i + 1)}`, r.monthday || 1)).join("")}${opt(-1, "On the last day", r.monthday)}</select></div>
+        <div id="f-nthday" class="pair"${r.type === "nthday" ? "" : " hidden"}>
+          <select id="f-nth" aria-label="Which week">${[[1, "First"], [2, "Second"], [3, "Third"], [4, "Fourth"], [-1, "Last"]].map(([n, l]) => opt(n, l, r.nth || 1)).join("")}</select>
+          <select id="f-wday" aria-label="Weekday">${WEEKDAYS.map((d, i) => opt(d, DAY_NAMES[i], r.day || "SA")).join("")}</select></div>
+      </div>`;
+    }
+    if (this._has("seasons")) {
+      const on = new Set(job?.active_months || []);
+      html += `<div id="f-season"${hide}><label>In season <span class="hint">(none picked: all year)</span></label>
+        <div class="chips" id="f-months">${MONTHS.map((m, i) => `<button type="button" class="btn small mo ${on.has(i + 1) ? "primary" : ""}" data-month="${i + 1}" aria-pressed="${on.has(i + 1)}">${m}</button>`).join("")}</div></div>`;
+    }
+    return html;
+  }
+
+  _wireScheduleFields() {
+    const root = this.shadowRoot;
+    const toggle = (b) => {
+      const on = !b.classList.contains("primary");
+      b.classList.toggle("primary", on);
+      b.setAttribute("aria-pressed", String(on));
+    };
+    for (const id of ["f-days-of-week", "f-months"]) {
+      root.getElementById(id)?.addEventListener("click", (e) => {
+        const b = e.target.closest("button");
+        if (b) toggle(b);
+      });
+    }
+    const rule = root.getElementById("f-rule");
+    if (!rule) return;
+    const show = () => {
+      for (const t of ["weekly", "monthday", "nthday"]) root.getElementById(`f-${t}`).hidden = rule.value !== t;
+      // Every so many days: How often and Days; a fixed schedule sets how often itself.
+      for (const id of ["f-every", "f-days"]) root.getElementById(id).parentElement.hidden = rule.value !== "every";
+    };
+    rule.addEventListener("change", show);
+    show();
+  }
+
+  _scheduleValues() {
+    // What the editor's schedule and season fields say, for update_job / add_job.
+    const root = this.shadowRoot;
+    const out = {};
+    const rule = root.getElementById("f-rule");
+    if (rule) {
+      const r = { type: rule.value };
+      if (r.type === "weekly") {
+        r.days = [...root.querySelectorAll("#f-days-of-week .wd.primary")].map((b) => b.dataset.day);
+        r.interval = Number(root.getElementById("f-weeks").value);
+        if (!r.days.length) return { error: "Pick at least one day of the week" };
+      }
+      if (r.type === "monthday") r.monthday = Number(root.getElementById("f-mday").value);
+      if (r.type === "nthday") Object.assign(r, { nth: Number(root.getElementById("f-nth").value), day: root.getElementById("f-wday").value });
+      out.schedule_rule = ruleString(r);
+    }
+    if (root.getElementById("f-months")) {
+      out.active_months = [...root.querySelectorAll("#f-months .mo.primary")].map((b) => Number(b.dataset.month));
+    }
+    return out;
   }
 
   async _saveJob(id) {
@@ -1659,7 +1772,9 @@ class HouseholdManagementCard extends HTMLElement {
     const estRaw = $("f-est").value.trim();
     const est = estRaw ? Number(estRaw) : null;
     if (!name) return this._toast("Give the job a name");
-    if (kind === "recurring" && !(every >= 1)) return this._toast("How often must be at least 1 day");
+    const sched = kind === "recurring" ? this._scheduleValues() : {};
+    if (sched.error) return this._toast(sched.error);
+    if (kind === "recurring" && !sched.schedule_rule && !(every >= 1)) return this._toast("How often must be at least 1 day");
     if (est !== null && !(Number.isInteger(est) && est >= 1 && est <= 1440)) return this._toast("The estimate must be 1 to 1440 minutes");
     const leadRaw = $("f-lead").value.trim();
     const lead = leadRaw ? Number(leadRaw) : null;
@@ -1672,7 +1787,7 @@ class HouseholdManagementCard extends HTMLElement {
     const labels = [...this.shadowRoot.querySelectorAll("#f-labels .lpick.on")].map((b) => b.dataset.label)
       .concat($("f-newlabel").value.split(",").map((x) => x.trim()).filter(Boolean));
     if (stages.length === 1) return this._toast("A job needs at least two stages, or none");
-    const often = kind === "recurring" ? { every_days: every, lead_days: lead } : {};
+    const often = kind === "recurring" ? { ...(sched.schedule_rule ? {} : { every_days: every }), lead_days: lead, ...sched } : {};
     const action = $("f-action").value || null;
     const object = $("f-object").value.trim() || null;
     const old = id ? this._data.jobs.find((j) => j.id === id) : null;

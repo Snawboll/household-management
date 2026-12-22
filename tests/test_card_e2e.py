@@ -135,7 +135,7 @@ async def _drive(script, hass, aiohttp_client, hass_access_token, tmp_path):
 
 
 async def test_card_with_features_on(socket_enabled, hass, entry, aiohttp_client, hass_access_token, tmp_path,
-                                     monkeypatch):  # BR-FEAT-04
+                                     monkeypatch):  # BR-FEAT-04, BR-UNDO-04, BR-SCHED-02, BR-SEASON-03
     monkeypatch.setitem(FEATURES, "demo", Feature("Demo", "A made-up feature for the tests."))
     hass.config.config_dir = str(tmp_path)  # Local To-do keeps its list in .storage
     (tmp_path / ".storage").mkdir()
@@ -154,3 +154,5 @@ async def test_card_with_features_on(socket_enabled, hass, entry, aiohttp_client
                                          blocking=True, return_response=True)
     items = {i["summary"]: i.get("description") for i in got["todo.jobs_feedback"]["items"]}
     assert items["Demo"].endswith(": Handy so far") and items["Feature switches"].endswith(": Easy to find")
+    mop = hass.states.get("sensor.mop").attributes
+    assert mop["schedule_rule"] == "FREQ=WEEKLY;BYDAY=TU" and len(mop["active_months"]) == 1

@@ -26,10 +26,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
+import functools
 import math
 import re
 from typing import Any
 import uuid
+
+from dateutil import rrule as _rr
 
 MAX_EVERY_DAYS = 3650
 MAX_JOBS = 200
@@ -172,6 +175,11 @@ JOB_DEFAULTS: dict[str, Any] = {
     "assignee": None,
     # The last Done and what it changed, so it can be undone (BR-UNDO-01); {at, undo}.
     "done_undo": None,
+    # A calendar schedule in place of every_days (BR-SCHED-01): an RRULE, and the day
+    # it was set, which anchors "every 2 weeks". Months it's in season (BR-SEASON-01).
+    "schedule_rule": None,
+    "schedule_start": None,
+    "active_months": [],
 }
 
 
@@ -286,6 +294,134 @@ def _migrate_rooms(data: dict[str, Any]) -> None:
         project["ticks"] = ticks
         project.pop("deadline", None)
         project.setdefault("id", _new_id())
+
+
+# ----------------------------------------------------------- fixed schedules (BR-SCHED)
+
+WEEKDAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
+_DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_NTH = {1: "first", 2: "second", 3: "third", 4: "fourth", -1: "last"}
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_NTH_DAY_RE = re.compile(r"^(-1|[1-4])(MO|TU|WE|TH|FR|SA|SU)$")
+
+
+def parse_rule(text: str) -> dict[str, Any]:
+    """BR-SCHED-02: the schedules there are: weekly on some days, every 1 to 4 weeks;
+    monthly on a day (1-28, or -1 for the last); monthly on the nth (or last) weekday."""
+    bad = HouseholdError(
+        f"'{text}' isn't a schedule. Use weekly on some days (every 1 to 4 weeks), "
+        "monthly on a day (1 to 28, or the last), or monthly on the first to fourth or last weekday"
+    )
+    parts: dict[str, str] = {}
+    for part in str(text).upper().removeprefix("RRULE:").split(";"):
+        key, _, value = part.strip().partition("=")
+        if not key or not value or key in parts:
+            raise bad
+        parts[key] = value
+    if not set(parts) <= {"FREQ", "INTERVAL", "BYDAY", "BYMONTHDAY"}:
+        raise bad
+    try:
+        interval = int(parts.get("INTERVAL", "1"))
+    except ValueError:
+        raise bad from None
+    if parts.get("FREQ") == "WEEKLY":
+        days = parts.get("BYDAY", "").split(",")
+        if "BYMONTHDAY" in parts or not 1 <= interval <= 4 or not days or any(d not in WEEKDAYS for d in days):
+            raise bad
+        return {"freq": "WEEKLY", "interval": interval, "days": sorted(set(days), key=WEEKDAYS.index)}
+    if parts.get("FREQ") == "MONTHLY" and interval == 1:
+        if "BYMONTHDAY" in parts and "BYDAY" not in parts:
+            try:
+                day = int(parts["BYMONTHDAY"])
+            except ValueError:
+                raise bad from None
+            if day == -1 or 1 <= day <= 28:
+                return {"freq": "MONTHLY", "monthday": day}
+        if "BYDAY" in parts and "BYMONTHDAY" not in parts and (m := _NTH_DAY_RE.match(parts["BYDAY"])):
+            return {"freq": "MONTHLY", "nth": int(m.group(1)), "day": m.group(2)}
+    raise bad
+
+
+def rule_string(rule: dict[str, Any]) -> str:
+    if rule["freq"] == "WEEKLY":
+        interval = f";INTERVAL={rule['interval']}" if rule["interval"] > 1 else ""
+        return f"FREQ=WEEKLY{interval};BYDAY={','.join(rule['days'])}"
+    if "monthday" in rule:
+        return f"FREQ=MONTHLY;BYMONTHDAY={rule['monthday']}"
+    return f"FREQ=MONTHLY;BYDAY={rule['nth']}{rule['day']}"
+
+
+def rule_gap(text: str) -> int:
+    """BR-SCHED-03: the usual days between occurrences, used as the job's every_days."""
+    rule = parse_rule(text)
+    if rule["freq"] == "WEEKLY":
+        return max(1, round(7 * rule["interval"] / len(rule["days"])))
+    return 30
+
+
+def rule_text(text: str) -> str:
+    """BR-SCHED-05: "Every Tue", "Every 2 weeks on Mon, Thu", "Monthly on the 1st",
+    "Monthly on the last day", "Monthly on the first Sat"."""
+    rule = parse_rule(text)
+    if rule["freq"] == "WEEKLY":
+        days = ", ".join(_DAY_NAMES[WEEKDAYS.index(d)] for d in rule["days"])
+        return f"Every {days}" if rule["interval"] == 1 else f"Every {rule['interval']} weeks on {days}"
+    if "monthday" in rule:
+        n = rule["monthday"]
+        if n == -1:
+            return "Monthly on the last day"
+        suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+        return f"Monthly on the {n}{suffix}"
+    return f"Monthly on the {_NTH[rule['nth']]} {_DAY_NAMES[WEEKDAYS.index(rule['day'])]}"
+
+
+@functools.lru_cache(maxsize=256)
+def _occurrences(text: str, start: date):
+    rule = parse_rule(text)
+    days = [getattr(_rr, d) for d in WEEKDAYS]
+    begin = datetime.combine(start, datetime.min.time())
+    if rule["freq"] == "WEEKLY":
+        # Weeks are counted from the Monday of the week the schedule was set.
+        begin -= timedelta(days=begin.weekday())
+        return _rr.rrule(_rr.WEEKLY, interval=rule["interval"], byweekday=[days[WEEKDAYS.index(d)] for d in rule["days"]],
+                         dtstart=begin, wkst=_rr.MO)
+    if "monthday" in rule:
+        return _rr.rrule(_rr.MONTHLY, bymonthday=rule["monthday"], dtstart=begin.replace(day=1))
+    return _rr.rrule(_rr.MONTHLY, byweekday=days[WEEKDAYS.index(rule["day"])](rule["nth"]), dtstart=begin.replace(day=1))
+
+
+def occurrence_on_or_after(text: str, start: date, day: date) -> date:
+    return _occurrences(text, start).after(datetime.combine(day, datetime.min.time()), inc=True).date()
+
+
+def occurrence_after(text: str, start: date, day: date) -> date:
+    return _occurrences(text, start).after(datetime.combine(day, datetime.min.time()), inc=False).date()
+
+
+def clean_months(value: Any) -> list[int]:
+    """BR-SEASON-01: months 1-12; none, or all twelve, is all year."""
+    if value in (None, ""):
+        return []
+    items = value if isinstance(value, (list, tuple, set)) else str(value).replace(",", " ").split()
+    try:
+        months = sorted({int(m) for m in items})
+    except (TypeError, ValueError):
+        raise HouseholdError("Months are 1 (January) to 12 (December)") from None
+    if any(not 1 <= m <= 12 for m in months):
+        raise HouseholdError("Months are 1 (January) to 12 (December)")
+    return [] if len(months) == 12 else months
+
+
+def season_start(months: list[int], day: date) -> date:
+    """The first day of the next month in season, from a day out of season."""
+    year, month = day.year, day.month
+    for _ in range(12):
+        month += 1
+        if month > 12:
+            year, month = year + 1, 1
+        if month in months:
+            return date(year, month, 1)
+    return day
 
 
 class HouseholdModel:
@@ -582,6 +718,20 @@ class HouseholdModel:
             new["name"] = name
         kind = self._kind(changes["kind"]) if changes.get("kind") is not None else job["kind"]
         every = changes.get("every_days")
+        if "schedule_rule" in changes:
+            # BR-SCHED-01/03: a schedule sets how often from its usual gap.
+            text = changes["schedule_rule"]
+            if text:
+                if kind != RECURRING:
+                    raise HouseholdError("Only a recurring job can have a schedule")
+                rule = rule_string(parse_rule(text))
+                if rule != job.get("schedule_rule"):  # a new schedule replaces any set date
+                    new.update(schedule_rule=rule, schedule_start=self._today().isoformat(), due_override=None)
+                every = rule_gap(rule)
+            else:
+                new.update(schedule_rule=None, schedule_start=None)
+        if "active_months" in changes:
+            new["active_months"] = clean_months(changes["active_months"])
         if kind == RECURRING:
             # BR-JOB-07: ad hoc to recurring needs how often; it's then due every_days
             # after it was last done, or now if never done.
@@ -912,9 +1062,15 @@ class HouseholdModel:
         """BR-SKIP-01/02: move the due date one interval on without recording it as done,
         counted from the due date, or from today if that would still leave it due."""
         job = self._require_recurring(ref, "skipped")
-        nxt = self.next_due(job) + timedelta(days=job["every_days"])
-        if nxt <= self._today():
-            nxt = self._today() + timedelta(days=job["every_days"])
+        if rule := self._rule(job):  # BR-SCHED-06: the occurrence after this one
+            start = self._rule_start(job)
+            nxt = occurrence_after(rule, start, self.next_due(job))
+            if nxt <= self._today():
+                nxt = occurrence_after(rule, start, self._today())
+        else:
+            nxt = self.next_due(job) + timedelta(days=job["every_days"])
+            if nxt <= self._today():
+                nxt = self._today() + timedelta(days=job["every_days"])
         job["due_override"] = nxt.isoformat()
         self._fire(EVENT_SKIPPED, {"job_id": job["id"], "name": job["name"], "next_due": job["due_override"]})
         return job
@@ -998,7 +1154,7 @@ class HouseholdModel:
         date only when one is set."""
         if job.get("due_override"):
             try:
-                return date.fromisoformat(job["due_override"])
+                return self._in_season(job, date.fromisoformat(job["due_override"]))
             except ValueError:
                 pass
         if job.get("kind", RECURRING) != RECURRING:
@@ -1006,9 +1162,52 @@ class HouseholdModel:
         # BR-STAGE-10: from when the last round began (a job without stages begins and
         # ends at once), so a dishwasher emptied in the morning counts for the night before.
         done = parse_ts(job.get("last_started")) or parse_ts(job.get("last_done"))
+        if self._rule(job):
+            return self._in_season(job, self._scheduled_due(job, self._local_date(done) if done else None))
         if done is None:
-            return self._today()
-        return self._local_date(done) + timedelta(days=job["every_days"])
+            return self._in_season(job, self._today())
+        return self._in_season(job, self._local_date(done) + timedelta(days=job["every_days"]))
+
+    def _rule(self, job: dict[str, Any]) -> str | None:
+        """BR-SCHED-01: the job's calendar schedule, while Fixed schedules is on."""
+        return job.get("schedule_rule") if "fixed_schedule" in self.features and job.get("kind") == RECURRING else None
+
+    def _rule_start(self, job: dict[str, Any]) -> date:
+        try:
+            return date.fromisoformat(job.get("schedule_start") or "")
+        except ValueError:
+            return date(2026, 1, 5)  # a Monday
+
+    def _scheduled_due(self, job: dict[str, Any], done: date | None) -> date:
+        """BR-SCHED-04: the first occurrence after it was done, where doing it in the days
+        just before an occurrence (its "soon" window) counts for that occurrence. Missed
+        ones don't pile up: it's due from the first one missed. Never done: the next one
+        from today."""
+        rule, start = job["schedule_rule"], self._rule_start(job)
+        if done is None:
+            return occurrence_on_or_after(rule, start, self._today())
+        nxt = occurrence_on_or_after(rule, start, done)
+        if (nxt - done).days <= soon_days(job["every_days"]):
+            nxt = occurrence_after(rule, start, nxt)
+        return nxt
+
+    def _months(self, job: dict[str, Any]) -> list[int]:
+        """BR-SEASON-01: the months it's in season, while Seasons is on ([] all year)."""
+        if "seasons" not in self.features or job.get("kind") != RECURRING:
+            return []
+        return job.get("active_months") or []
+
+    def _in_season(self, job: dict[str, Any], day: date) -> date:
+        """BR-SEASON-02: a due date out of season moves to the start of the next season
+        (its first occurrence then, on a fixed schedule)."""
+        months = self._months(job)
+        for _ in range(3):
+            if not months or day.month in months:
+                return day
+            day = season_start(months, day)
+            if rule := self._rule(job):
+                day = occurrence_on_or_after(rule, self._rule_start(job), day)
+        return day
 
     def _local_date(self, ts: datetime) -> date:
         # The clock's "today" is local; convert a stored UTC time the same way.
@@ -1076,6 +1275,11 @@ class HouseholdModel:
             "stage_held": (held := self.stage_held(job)),
             "stage_hold_reason": job["stage_hold"].get("reason") if held else None,
             "stage_hold_until": job["stage_hold"].get("until") if held else None,
+            # BR-SCHED-05, BR-SEASON-03 (only while the features are on)
+            "schedule_text": rule_text(rule) if (rule := self._rule(job)) else None,
+            "in_season": self._today().month in months if (months := self._months(job)) else None,
+            "season_starts": season_start(months, self._today()).isoformat()
+            if months and self._today().month not in months else None,
             # BR-UNDO-04: whether the card offers Undo done (only while the feature is on)
             "can_undo": "undo" in self.features and self.can_undo(job),
             # BR-STAGE-11: the finished round's ticks, while it can still be unticked
