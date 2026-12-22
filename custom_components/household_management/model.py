@@ -84,6 +84,8 @@ EVENT_COMING_DUE = "job_coming_due"
 EVENT_SKIPPED = "job_skipped"
 EVENT_SNOOZED = "job_snoozed"
 EVENT_STAGE_DONE = "stage_done"
+EVENT_UNDONE = "job_undone"
+UNDO_HOURS = 24  # a Done can be undone this long after (BR-UNDO-02)
 
 
 # What unticking a session job puts back (BR-SES-05).
@@ -168,6 +170,8 @@ JOB_DEFAULTS: dict[str, Any] = {
     "object": None,
     # Who's doing it next time, if not the owner (BR-JOB-11); done clears it.
     "assignee": None,
+    # The last Done and what it changed, so it can be undone (BR-UNDO-01); {at, undo}.
+    "done_undo": None,
 }
 
 
@@ -484,6 +488,7 @@ class HouseholdModel:
             "stage_ticks": [],
             "last_started": None,
             "last_round": None,
+            "done_undo": None,
         }
         job["stages"], job["stage_waits"] = self._stages(stages)
         job["action"], job["object"] = self._action(action), self._object(object)
@@ -609,7 +614,7 @@ class HouseholdModel:
         if "stages" in changes:
             stages, waits = self._stages(changes["stages"])
             if stages != job["stages"]:  # a new list starts at the first stage (BR-STAGE-07)
-                new.update(stages=stages, stage=0, stage_ticks=[], last_round=None)
+                new.update(stages=stages, stage=0, stage_ticks=[], last_round=None, done_undo=None)
             new["stage_waits"] = waits  # only the waits changed: it stays where it is
         for key in ("area_id", "owner"):
             if key in changes:
@@ -655,6 +660,7 @@ class HouseholdModel:
         job["last_started"] = ticks[0]["at"] if ticks else now
         # BR-STAGE-11: kept so the round can be unticked (cleared by the next tick).
         job["last_round"] = {"at": now, "ticks": ticks, "undo": undo} if job["stages"] else None
+        job["done_undo"] = {"at": now, "undo": {**undo, "coming_due_for": job.get("coming_due_for")}}
         if job["kind"] == ADHOC:
             job["raised"] = None
         # A finished job starts again from its first stage; a skip or snooze is used up
@@ -763,6 +769,7 @@ class HouseholdModel:
         if target < index:
             raise HouseholdError(f"'{job['stages'][target]}' is already ticked for '{job['name']}'")
         job["last_round"] = None  # a new tick: the finished round can't be unticked now
+        job["done_undo"] = None  # nor can its Done (BR-UNDO-02)
         job["stage_hold"] = None
         for i in range(index, target + 1):
             job["stage_ticks"].append({"stage": i, "at": self._ts(), "by": by or None})
@@ -795,6 +802,31 @@ class HouseholdModel:
         job["stage_ticks"] = [t for t in ticks if t["stage"] < target]
         job["stage"] = target
         job["stage_hold"] = None
+        return job
+
+    def can_undo(self, job: dict[str, Any]) -> bool:
+        """BR-UNDO-02: the last Done can be undone until the job is done or ticked again,
+        or for a day."""
+        record = job.get("done_undo")
+        at = parse_ts(record["at"]) if record else None
+        return bool(at) and job.get("last_done") == record["at"] and self._now() - at <= timedelta(hours=UNDO_HOURS)
+
+    def undo_done(self, ref: str, by: str | None = None) -> dict[str, Any]:
+        """BR-UNDO-01/03: put a job back as it was before its last Done: when it was done
+        and by whom, raised, its due date and next-time person, its stage round, the time
+        logged and any session tick. One level only."""
+        job = self.require_job(ref)
+        if not self.can_undo(job):
+            raise HouseholdError(f"'{job['name']}' has no Done to undo (it can be undone for {UNDO_HOURS} hours, until it's next done)")
+        record = job["done_undo"]
+        finished = job.get("last_round")
+        if job["stages"] and finished and finished["at"] == record["at"] and finished["ticks"]:
+            self.untick_stage(job["id"])  # BR-STAGE-11: back to before the last stage was ticked
+        else:
+            self._undo_finish(job, {**record, "ticks": []})
+        job["coming_due_for"] = record["undo"].get("coming_due_for")
+        job["done_undo"] = None
+        self._fire(EVENT_UNDONE, {"job_id": job["id"], "name": job["name"], "by": by, "area_id": job.get("area_id")})
         return job
 
     def _undo_finish(self, job: dict[str, Any], finished: dict[str, Any]) -> None:
@@ -866,7 +898,8 @@ class HouseholdModel:
         """BR-STAGE-07: replace a job's stages (none removes them); it goes back to the first."""
         job = self.require_job(ref)
         names, waits = self._stages(stages)
-        job.update(stages=names, stage_waits=waits, stage=0, stage_ticks=[], last_round=None, stage_hold=None)
+        job.update(stages=names, stage_waits=waits, stage=0, stage_ticks=[], last_round=None, stage_hold=None,
+                   done_undo=None)
         return job
 
     def _require_recurring(self, ref: str, what: str) -> dict[str, Any]:
@@ -1043,6 +1076,8 @@ class HouseholdModel:
             "stage_held": (held := self.stage_held(job)),
             "stage_hold_reason": job["stage_hold"].get("reason") if held else None,
             "stage_hold_until": job["stage_hold"].get("until") if held else None,
+            # BR-UNDO-04: whether the card offers Undo done (only while the feature is on)
+            "can_undo": "undo" in self.features and self.can_undo(job),
             # BR-STAGE-11: the finished round's ticks, while it can still be unticked
             "finished_ticks": self._finished_ticks(job),
             # BR-TIME-02..07

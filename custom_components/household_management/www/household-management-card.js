@@ -24,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.25.0";
+const VERSION = "0.26.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -343,6 +343,7 @@ const STYLE = `
   .note { font-size: .8em; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
   .box { width: 32px; height: 32px; border-radius: 8px; border: 2px solid var(--divider-color); display: grid; place-items: center; flex: none; background: var(--card-background-color, #fff); }
   .box.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .toast-undo { color: var(--primary-color, #03a9f4); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; margin-left: 12px; padding: 4px; }
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #323232; color: #fff; padding: 12px 16px; border-radius: 8px; z-index: 20; max-width: 90vw; }
   .toast[hidden] { display: none; }
   .box[disabled] { opacity: .35; cursor: default; }
@@ -541,12 +542,17 @@ class HouseholdManagementCard extends HTMLElement {
     }
   }
 
-  _toast(message) {
+  _toast(message, undoId = null) {
+    // BR-UNDO-04: a Done that can be undone says so, with Undo, for a little longer.
     const el = this.shadowRoot.getElementById("toast");
-    el.textContent = message;
+    el.innerHTML = esc(message) + (undoId ? ` <button class="toast-undo" data-action="undo-done" data-id="${esc(undoId)}">Undo</button>` : "");
     el.hidden = false;
     clearTimeout(this._toastTimer);
-    this._toastTimer = setTimeout(() => (el.hidden = true), 3500);
+    this._toastTimer = setTimeout(() => (el.hidden = true), undoId ? 8000 : 3500);
+  }
+
+  _doneToast(name, r) {
+    this._toast(r.next_due ? `✓ ${name || "Done"} · next ${fmtDay(r.next_due)}` : `✓ ${name || "Done"}`, r.can_undo ? r.id : null);
   }
 
   _person(id) {
@@ -1089,14 +1095,23 @@ class HouseholdManagementCard extends HTMLElement {
         const r = await this._call(staged ? "complete_stage" : "complete_job", { job: id });
         if (!r) return;
         if (staged && r.stage_number !== 1) return this._toast(`✓ ${job.stage_name} · next: ${r.stage_name}`);
-        this._toast(r.next_due ? `✓ ${job?.name || "Done"} · next ${fmtDay(r.next_due)}` : `✓ ${job?.name || "Done"}`);
+        this._doneToast(job?.name, r);
         return;
       }
       case "finish": {
         // The whole job, whatever stage it's on (BR-STAGE-05).
         const job = this._data.jobs.find((j) => j.id === id);
         const r = await this._call("complete_job", { job: id });
-        if (r) this._toast(r.next_due ? `✓ ${job?.name || "Done"} · next ${fmtDay(r.next_due)}` : `✓ ${job?.name || "Done"}`);
+        if (r) this._doneToast(job?.name, r);
+        return;
+      }
+      case "undo-done": {
+        // BR-UNDO-04: put back the last Done.
+        const r = await this._call("undo_done", { job: id });
+        if (r) {
+          this._toast(`${r.name} isn't done after all`);
+          if (this._detailFor === id) this._detailSheet(id);
+        }
         return;
       }
       case "timer-start":
@@ -1127,7 +1142,7 @@ class HouseholdManagementCard extends HTMLElement {
           return;
         }
         const r = await this._call("complete_stage", { job: id, stage });
-        if (r && r.stage_number === 1 && !r.stage_ticks?.length) this._toast(`✓ ${job?.name || "Done"}${r.next_due ? ` · next ${fmtDay(r.next_due)}` : ""}`);
+        if (r && r.stage_number === 1 && !r.stage_ticks?.length) this._doneToast(job?.name, r);
         return;
       }
       case "raise": {
@@ -1412,7 +1427,9 @@ class HouseholdManagementCard extends HTMLElement {
       : open.length ? `<div class="line pick-line"><span class="lbl">Add to</span>${open.map((s) =>
         `<button class="btn small" data-action="add-to-session" data-id="${id}" data-session="${esc(s.id)}">＋ ${esc(s.name)}</button>`).join("")}</div>` : "";
     const due = gone ? "" : `<button class="btn" data-action="due-sheet" data-id="${id}">📅 Set due date</button>`;
-    return `<div class="acts">${gone ? "" : timer}${done}${more.trim() || due ? `<div class="line">${more}${due}</div>` : ""}${next}${sess}</div>`;
+    // BR-UNDO-04: while the last Done can be undone.
+    const undo = job.can_undo ? `<div class="line"><button class="btn" data-action="undo-done" data-id="${id}">↩ Undo done</button></div>` : "";
+    return `<div class="acts">${gone ? "" : timer}${done}${undo}${more.trim() || due ? `<div class="line">${more}${due}</div>` : ""}${next}${sess}</div>`;
   }
 
   _detailDone(job) {

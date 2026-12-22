@@ -16,7 +16,9 @@ class Feature:
     description: str
 
 
-FEATURES: dict[str, Feature] = {}
+FEATURES: dict[str, Feature] = {
+    "undo": Feature("Undo a Done", "Put a job back if it was marked done by mistake (BR-UNDO)."),
+}
 
 # The feedback item for the switches themselves (BR-FEAT-04).
 SWITCHES_ITEM = "Feature switches"

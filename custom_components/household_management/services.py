@@ -164,6 +164,18 @@ def _fresh_start(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict
     return {"moved": len(moved), "jobs": [{"name": n, "next_due": d} for n, d in moved]}
 
 
+def _undo_done(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
+    # BR-UNDO-03: with a label, every job with it whose Done can still be undone.
+    m.require("undo")
+    if d.get("label"):
+        ids = [i for i in m.jobs_with_label(d["label"]) if m.model.can_undo(m.model.require_job(i))]
+        if not ids:
+            raise ServiceValidationError(f"No job labelled '{d['label']}' has a Done to undo")
+        jobs = m.run(lambda model: [model.undo_done(i, by) for i in ids])
+        return {"jobs": [_describe(m, j) for j in jobs]}
+    return _describe(m, m.run(lambda model: model.undo_done(d["job"], by)))
+
+
 def _skip_job(m: HouseholdManager, d: dict[str, Any], by: str | None) -> dict[str, Any]:
     return _on_targets(m, d, lambda model, ref: model.skip_job(ref))
 
@@ -285,6 +297,7 @@ SERVICES: dict[str, tuple[dict | vol.Schema, Handler]] = {
     "stop_timer": ({**JOB, vol.Optional("complete", default=False): cv.boolean, vol.Optional("minutes"): MINUTES}, _stop_timer),
     "cancel_timer": (JOB, _cancel_timer),
     "fresh_start": ({}, _fresh_start),
+    "undo_done": (_targeted({}), _undo_done),
     "skip_job": (_targeted({}), _skip_job),
     "snooze_job": (_targeted({vol.Optional("days"): SNOOZE}), _snooze_job),
     "set_due_date": (_targeted({vol.Optional("date"): vol.Any(None, "", cv.date)}), _set_due_date),

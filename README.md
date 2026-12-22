@@ -40,7 +40,7 @@ Rooms are your Home Assistant **areas**.
 | `sensor.household_session_<name>` | One open session: `active`, with planned, done and remaining minutes, `sticky` and `room`. Goes when the session ends |
 | `todo.household_session_<name>` | The session's jobs: tick to mark done, add a job by name (in a sticky session, a new name makes a once-off job), delete to take it out |
 
-Events (all start `household_management_`): `job_done`, `stage_done`, `job_coming_due`, `job_skipped`,
+Events (all start `household_management_`): `job_done`, `job_undone`, `stage_done`, `job_coming_due`, `job_skipped`,
 `job_snoozed` and `session_ended`. Every event about a job carries its `job_id`, `name`, `room` and `labels`.
 
 Actions: `add_job`, `update_job` (both take `labels`, `materials`, `stages`, `lead_days`, `action` and
@@ -51,7 +51,7 @@ ready), `set_stages`, `raise_job`, `fresh_start`,
 `skip_job`, `snooze_job`, `set_due_date` (a date on any job until it's next done), `assign_job` (who's doing it
 next time), `start_session`
 (`sticky` and `room` for a room's session), `rename_session`, `add_to_session`, `remove_from_session`,
-`set_session_job`, `end_session`, `add_feedback`. `complete_job`, `complete_stage`, `set_stages`, `raise_job`, `skip_job`,
+`set_session_job`, `end_session`, `add_feedback`, `undo_done`. `complete_job`, `complete_stage`, `set_stages`, `raise_job`, `skip_job`,
 `snooze_job`, `set_due_date` and `assign_job` take `label` in place of `job`, and then act on every job with that label.
 See *Developer tools → Actions* for their fields.
 
@@ -64,7 +64,10 @@ time; when it finishes, `release_stage`, and the job shows Empty as ready.
 *Configure* on the integration has a switch for each optional feature, all off to start with, and the
 to-do list feedback goes to (`todo.jobs_feedback` unless changed). While a feature is on, the card's
 **Feedback** button adds a dated note to that feature's item in the list. A feature either becomes a
-normal part of the integration or is dropped once it has been tried; there are none yet.
+normal part of the integration or is dropped once it has been tried. Now:
+
+- **Undo a Done**: `undo_done` (job or label) puts a job back as it was before it was last marked done, for
+  24 hours; the card offers Undo on its message and on the job's details.
 
 ## The card
 

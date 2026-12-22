@@ -77,6 +77,9 @@
     },
     "add_feedback": {
       "service": "mdi:comment-quote-outline"
+    },
+    "undo_done": {
+      "service": "mdi:undo"
     }
   }
 }

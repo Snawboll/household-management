@@ -158,6 +158,15 @@ Optional features are tried out behind a switch, then either become part of the 
 | BR-FEAT-03 | A feature's actions are always there but refuse while it's off: "<Feature> is switched off. Turn it on under the integration's Configure." |
 | BR-FEAT-04 | **Feedback**: `add_feedback` (feature: id or name, or "Feature switches"; note, up to 500 characters) adds a line "<day> <Mon>, <person>: <note>" (the person for the signed-in user, else the user's name, else "Someone"; the note on one line) to the top of that feature's item in the feedback list, adding the item if it isn't there. A feature that doesn't exist, or a feedback list that isn't there, is refused. While any feature is on, the card's header has **Feedback**: pick a switched-on feature or Feature switches, write a note, **Save** ("Thanks, noted"). Ticking an item in the list is up to the household (happy with it); nothing reads it. |
 
+## Undo a Done (BR-UNDO, switch: Undo a Done)
+
+| ID | Requirement |
+|---|---|
+| BR-UNDO-01 | `undo_done` (job) puts a job back as it was before its last Done, however it was done (the Done button, the card, `complete_job`, a label, `stop_timer` with complete, a session tick, the last stage): when it was last done and by whom, raised, its due date (a skip, snooze or set date included), who's doing it next time, coming-due, the time logged and its session tick. A staged job goes back to its last stage not ticked (as BR-STAGE-11); a done once-off job is needed again and isn't removed. Fires `household_management_job_undone` (job_id, name, room, labels, by). |
+| BR-UNDO-02 | A Done can be undone for 24 hours, until the job is done again or one of its stages is ticked, and not after it's been unticked in its session. One level only: after an undo, the Done before it can't be undone. Otherwise `undo_done` is refused. Every Done keeps what it changed, switch on or off. |
+| BR-UNDO-03 | With `label` in place of `job`, every job with that label whose Done can still be undone; refused if there's none. |
+| BR-UNDO-04 | On the card, a Done's message ("✓ Mop · next Mon, 28 Dec") has **Undo** for 8 seconds, and the job's details have **↩ Undo done** while it can be undone. Switched off: neither shows, and `undo_done` is refused (BR-FEAT-03). |
+
 ## Data (NFR)
 | ID | Requirement |
 |---|---|

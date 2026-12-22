@@ -104,6 +104,8 @@ if (timezoneId) process.env.TZ = timezoneId; // dates worked out here match HA's
   await shot("1e-action-words");
   await card.locator('.rt:has-text("Feed the cat") [data-action=done]').click();
   await expect(/✓ Feed the cat · next/, "ticked from the strip");
+  // BR-UNDO-04, feature off: undo: no Undo on the toast or the details.
+  if (await card.locator(".toast-undo").count()) throw new Error("Undo offered with the feature off");
 
   // Sections fold away and stay folded (BR-UI-09).
   await click('#body .ghead[data-key^="room:"]'); // the first room

@@ -514,6 +514,20 @@
           "description": "What you think, up to 500 characters."
         }
       }
+    },
+    "undo_done": {
+      "name": "Undo done",
+      "description": "Put a job back as it was before it was last marked done: when it was done and by whom, its due date, the time logged and any session tick. Works for 24 hours, until it's done again. Needs Undo a Done switched on under Configure.",
+      "fields": {
+        "job": {
+          "name": "Job",
+          "description": "The job's name or id. Or give a label instead."
+        },
+        "label": {
+          "name": "Label",
+          "description": "Every job with this label whose Done can still be undone."
+        }
+      }
     }
   },
   "selector": {
@@ -537,10 +551,12 @@
         "title": "Features",
         "description": "Optional features to try out, all off to start with. Use the Feedback button on the jobs card to say how they're going.",
         "data": {
-          "feedback_list": "Feedback list"
+          "feedback_list": "Feedback list",
+          "undo": "Undo a Done"
         },
         "data_description": {
-          "feedback_list": "The to-do list notes from the card's Feedback button go to: one item per feature."
+          "feedback_list": "The to-do list notes from the card's Feedback button go to: one item per feature.",
+          "undo": "Put a job back if it was marked done by mistake: Undo on the card for a few seconds, and on the job's details for 24 hours."
         }
       }
     }

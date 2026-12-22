@@ -102,3 +102,38 @@ async def test_feedback_goes_to_the_list(hass, demo, entry, feedback_list, hass_
 
 async def call(hass, service, **data):
     return await hass.services.async_call(DOMAIN, service, data, blocking=True)
+
+
+async def test_undo_done_through_actions(hass, entry, hass_admin_user):  # BR-UNDO-01/03, BR-FEAT-03, feature off: undo
+    from homeassistant.helpers import label_registry as lr
+    from pytest_homeassistant_custom_component.common import async_capture_events
+
+    await call(hass, "add_job", name="Mop", every_days=7)
+    await call(hass, "add_job", name="Dust", every_days=7, labels=["Weekly"])
+    await call(hass, "add_job", name="Vacuum", every_days=7, labels=["Weekly"])
+    await hass.async_block_till_done()
+    await hass.services.async_call("button", "press", {"entity_id": "button.mop_done"}, blocking=True)
+    # Off: refused, and nothing changes.
+    with pytest.raises(ServiceValidationError, match="Undo a Done is switched off"):
+        await call(hass, "undo_done", job="Mop")
+    assert hass.states.get("sensor.mop").state == "done"
+
+    await _switch(hass, entry, undo=True)
+    undone = async_capture_events(hass, f"{DOMAIN}_job_undone")
+    # The Done button's press is undone (it was pressed before the switch: the record is kept).
+    await call(hass, "undo_done", job="Mop")
+    assert hass.states.get("sensor.mop").state == "due"
+    assert undone[-1].data["name"] == "Mop" and "labels" in undone[-1].data
+    # A timer stopped with complete.
+    await call(hass, "start_timer", job="Mop")
+    await call(hass, "stop_timer", job="Mop", complete=True)
+    assert hass.states.get("sensor.mop").state == "done"
+    await call(hass, "undo_done", job="Mop")
+    assert hass.states.get("sensor.mop").state == "due" and entry.runtime_data.model.find_job("Mop")["durations"] == []
+    # A label: every job with it that can be undone.
+    label = lr.async_get(hass).async_get_label_by_name("Weekly").label_id
+    await call(hass, "complete_job", label=label)
+    r = await hass.services.async_call(DOMAIN, "undo_done", {"label": label}, blocking=True, return_response=True)
+    assert sorted(j["name"] for j in r["jobs"]) == ["Dust", "Vacuum"]
+    with pytest.raises(ServiceValidationError, match="No job labelled"):
+        await call(hass, "undo_done", label=label)

@@ -61,6 +61,24 @@ if (timezoneId) process.env.TZ = timezoneId;
   await click("[data-action=feedback-save]");
   await expect(/Thanks, noted/, "saved again");
 
+  // BR-UNDO-04: a Done says Undo for a few seconds, and the details offer it for a day.
+  const tile = card.locator('#body .rt[data-job="Mop"]');
+  await tile.locator("[data-action=done]").click();
+  await expect(/✓ Mop · next[\s\S]*Undo/, "the done toast offers Undo");
+  await shot("21-undo-toast");
+  await click(".toast-undo");
+  await expect(/Mop isn't done after all/, "undone from the toast");
+  await expect(/Due today/, "Mop due again");
+  await tile.locator("[data-action=done]").click();
+  await expect(/✓ Mop/, "done again");
+  await tile.locator(".main").click();
+  await expect(/↩ Undo done/, "the details offer Undo done");
+  await shot("22-undo-details");
+  await click("#dlg [data-action=undo-done]");
+  await expect(/Mop isn't done after all/, "undone from the details");
+  if (await card.locator("#dlg [data-action=undo-done]").count()) throw new Error("Undo done still offered after undoing");
+  await click("#dlg [data-action=close]");
+
   console.log(JSON.stringify({ ok: true, errors }));
   await browser.close();
 })().catch((e) => {

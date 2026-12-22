@@ -424,3 +424,12 @@ add_feedback:
       selector:
         text:
           multiline: true
+undo_done:
+  fields:
+    job:
+      example: "Clean the oven"
+      selector:
+        text:
+    label:
+      selector:
+        label:

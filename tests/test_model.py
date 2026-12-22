@@ -947,3 +947,70 @@ def test_next_time_person(model, clock):  # BR-JOB-11
     assert job["assignee"] == "person.sam"
     model.assign_job("Mop", None)
     assert job["assignee"] is None
+
+
+# ------------------------------------------------------------------ undo a Done (BR-UNDO)
+
+def test_undo_done_puts_everything_back(model, clock, events):  # BR-UNDO-01
+    model.features = frozenset({"undo"})
+    job = model.add_job("Mop", 7, last_done=clock.now() - timedelta(days=9), owner="person.alex")
+    model.assign_job("Mop", "person.sam")
+    model.set_due_date("Mop", clock.today() + timedelta(days=1))
+    before = {k: job[k] for k in ("last_done", "last_done_by", "last_started", "due_override", "assignee", "raised")}
+    session = model.start_session(name="Sat", jobs=["Mop"])
+    clock.t += timedelta(hours=1)
+    model.complete_job("Mop", by="person.sam", minutes=12)
+    assert model.describe_job(job)["can_undo"] and session["ticks"]
+    model.undo_done("Mop", by="person.sam")
+    assert {k: job[k] for k in before} == before
+    assert job["durations"] == [] and session["ticks"] == {} and job["done_undo"] is None
+    assert events[-1] == (m.EVENT_UNDONE, {"job_id": job["id"], "name": "Mop", "by": "person.sam", "area_id": None})
+    # One level only.
+    with pytest.raises(m.HouseholdError, match="no Done to undo"):
+        model.undo_done("Mop")
+
+
+def test_undo_done_window(model, clock):  # BR-UNDO-02
+    model.add_job("Mop", 7)
+    model.complete_job("Mop")
+    clock.t += timedelta(hours=24, minutes=1)
+    assert not model.can_undo(model.find_job("Mop"))
+    with pytest.raises(m.HouseholdError, match="24 hours"):
+        model.undo_done("Mop")
+    # Done again: only that Done can be undone, and the one before stays.
+    first = model.find_job("Mop")["last_done"]
+    model.complete_job("Mop")
+    model.undo_done("Mop")
+    assert model.find_job("Mop")["last_done"] == first
+    # Unticked in its session: nothing left to undo.
+    model.start_session(name="Sat", jobs=["Mop"])
+    model.set_session_job("Mop", True)
+    model.set_session_job("Mop", False)
+    assert not model.can_undo(model.find_job("Mop"))
+
+
+def test_undo_done_once_off_and_staged(model, clock):  # BR-UNDO-01
+    once = model.add_job("Fix the gate", kind="once")
+    model.complete_job("Fix the gate")
+    assert model.status(once) == m.DONE
+    model.undo_done("Fix the gate")
+    assert model.status(once) == m.NEEDED
+    clock.advance(8)
+    assert model.tidy_once_jobs() == [] and model.find_job("Fix the gate")  # not removed
+    wash = model.add_job("Washing", 7, stages=["Fill", "Put on", "Empty"])
+    for _ in range(3):
+        model.complete_stage("Washing")
+    assert wash["stage_ticks"] == [] and wash["last_done"]
+    model.undo_done("Washing")  # back to Empty not ticked
+    assert wash["last_done"] is None and wash["stage"] == 2 and [t["stage"] for t in wash["stage_ticks"]] == [0, 1]
+    # A stage ticked since: the Done can't be undone.
+    for _ in range(1):
+        model.complete_stage("Washing")
+    model.complete_stage("Washing")
+    assert not model.can_undo(wash)
+
+
+def test_undo_done_feature_off(model):  # BR-UNDO-04, feature off: undo
+    model.add_job("Mop", 7)
+    model.complete_job("Mop")
+    assert model.describe_job(model.find_job("Mop"))["can_undo"] is False
