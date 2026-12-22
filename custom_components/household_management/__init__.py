@@ -44,7 +44,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseholdConfigEntry) ->
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     manager.apply_areas()  # put each job device in its room
     manager.async_start()
+    # BR-FEAT-01: switching a feature on or off in Configure reloads the integration.
+    entry.async_on_unload(entry.add_update_listener(_options_changed))
     return True
+
+
+async def _options_changed(hass: HomeAssistant, entry: HouseholdConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HouseholdConfigEntry) -> bool:

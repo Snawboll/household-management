@@ -17,8 +17,10 @@ import subprocess
 from homeassistant.helpers import area_registry as ar, label_registry as lr
 from homeassistant.util import dt as dt_util
 import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.household_management.const import DOMAIN
+from custom_components.household_management.features import FEATURES, Feature
 
 ROOT = Path(__file__).parents[1]
 CARD = ROOT / "custom_components" / DOMAIN / "www" / "household-management-card.js"
@@ -113,3 +115,42 @@ async def test_card_end_to_end(socket_enabled, hass, entry, aiohttp_client, hass
     assert mirror.state == "done" and mirror.attributes["kind"] == "once" and mirror.attributes["room"] == "Lounge"
     gate = hass.states.get("sensor.fix_the_gate")
     assert gate.state == "done" and gate.attributes["kind"] == "once" and gate.attributes["owner"] == "person.alex"
+
+
+async def _drive(script, hass, aiohttp_client, hass_access_token, tmp_path):
+    client = await aiohttp_client(hass.http.app)
+    base = str(client.make_url("")).rstrip("/")
+    out = Path(os.environ.get("HM_SCREENSHOTS", tmp_path))
+    out.mkdir(parents=True, exist_ok=True)
+    proc = await asyncio.create_subprocess_exec(
+        "node", str(ROOT / "tests" / "e2e" / script), base, hass_access_token, str(out), str(CARD),
+        hass.config.time_zone, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
+    lines = [ln for ln in stdout.decode().splitlines() if ln.startswith("{")]
+    assert lines, stderr.decode()[-2000:]
+    result = json.loads(lines[-1])
+    assert result["ok"], result.get("error")
+    assert result["errors"] == [], result["errors"]
+
+
+async def test_card_with_features_on(socket_enabled, hass, entry, aiohttp_client, hass_access_token, tmp_path,
+                                     monkeypatch):  # BR-FEAT-04
+    monkeypatch.setitem(FEATURES, "demo", Feature("Demo", "A made-up feature for the tests."))
+    hass.config.config_dir = str(tmp_path)  # Local To-do keeps its list in .storage
+    (tmp_path / ".storage").mkdir()
+    todo = MockConfigEntry(domain="local_todo", data={"todo_list_name": "Jobs feedback", "storage_key": "jobs_feedback"})
+    todo.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(todo.entry_id)
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(flow["flow_id"], {f: True for f in FEATURES})
+    await hass.async_block_till_done()
+    hass.states.async_set("person.sam", "home", {"friendly_name": "Sam"})
+    await hass.services.async_call(DOMAIN, "add_job", {"name": "Mop", "every_days": 7}, blocking=True)
+
+    await _drive("features.js", hass, aiohttp_client, hass_access_token, tmp_path)
+
+    got = await hass.services.async_call("todo", "get_items", {}, target={"entity_id": "todo.jobs_feedback"},
+                                         blocking=True, return_response=True)
+    items = {i["summary"]: i.get("description") for i in got["todo.jobs_feedback"]["items"]}
+    assert items["Demo"].endswith(": Handy so far") and items["Feature switches"].endswith(": Easy to find")

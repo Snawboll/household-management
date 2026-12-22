@@ -20,6 +20,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, SIGNAL_JOB_ADDED, SIGNAL_SESSION_ADDED, STORAGE_MINOR_VERSION, STORAGE_VERSION
+from .features import CONF_FEEDBACK_LIST, DEFAULT_FEEDBACK_LIST, FEATURES, features_on
 from .model import ROUTINE_LABEL, HouseholdError, HouseholdModel, default_data, normalise
 
 if TYPE_CHECKING:
@@ -65,6 +66,10 @@ class HouseholdManager:
             now=dt_util.now, today=lambda: dt_util.now().date(), fire=self._fire
         )
         self.model.routine_check = self._is_routine
+        # BR-FEAT-01/02: the switched-on features, from Configure; a change reloads the entry.
+        self.features = features_on(entry.options)
+        self.model.features = self.features
+        self.feedback_list: str = entry.options.get(CONF_FEEDBACK_LIST) or DEFAULT_FEEDBACK_LIST
         self._listeners: list[Callable[[], None]] = []
         self._unsubs: list[CALLBACK_TYPE] = []
         self.device_id: str | None = None  # the household's own device, set up in __init__
@@ -142,6 +147,15 @@ class HouseholdManager:
         once-off jobs done a week ago go (BR-ONCE-03), and jobs come due (BR-DUE-04,
         checked by run)."""
         self.run(lambda m: (m.end_stale_sessions(), m.tidy_once_jobs()))
+
+    @callback
+    def require(self, feature: str) -> None:
+        """BR-FEAT-03: a feature's actions refuse while its switch is off."""
+        if feature not in self.features:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="feature_off",
+                translation_placeholders={"feature": FEATURES[feature].name},
+            )
 
     # ----------------------------------------------------------- changes
 

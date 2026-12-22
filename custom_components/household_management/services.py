@@ -16,6 +16,7 @@ from homeassistant.util import dt as dt_util
 import voluptuous as vol
 
 from .const import DOMAIN
+from .features import FEATURES, SWITCHES_ITEM, feedback_item, feedback_line
 from .manager import HouseholdManager
 from .model import HouseholdModel
 from .people import check_person, person_for_user
@@ -312,8 +313,50 @@ SERVICES: dict[str, tuple[dict | vol.Schema, Handler]] = {
 }
 
 
+async def _add_feedback(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    """BR-FEAT-04: a dated note on a feature's item in the feedback list, newest first."""
+    m = manager_for(hass)
+    try:
+        item = feedback_item(call.data["feature"])
+    except ValueError as err:
+        names = ", ".join([SWITCHES_ITEM, *(f.name for f in FEATURES.values())])
+        raise ServiceValidationError(f"'{call.data['feature']}' isn't a feature: pick one of {names}") from err
+    entity = m.feedback_list
+    if hass.states.get(entity) is None:
+        raise ServiceValidationError(f"The feedback list {entity} isn't there: pick one under the integration's Configure")
+    person = person_for_user(hass, call.context.user_id)
+    who = hass.states.get(person).name if person and hass.states.get(person) else None
+    if who is None and call.context.user_id and (user := await hass.auth.async_get_user(call.context.user_id)):
+        who = user.name
+    day = dt_util.now()
+    day_text = f"{day.day} {day:%b}"
+    got = await hass.services.async_call(
+        "todo", "get_items", {}, target={"entity_id": entity}, blocking=True, return_response=True
+    )
+    items = (got or {}).get(entity, {}).get("items", [])
+    found = next((i for i in items if i["summary"].casefold() == item.casefold()), None)
+    text = feedback_line(day_text, who or "Someone", call.data["note"], found.get("description") if found else None)
+    if found:
+        await hass.services.async_call(
+            "todo", "update_item", {"item": found["uid"], "description": text}, target={"entity_id": entity}, blocking=True
+        )
+    else:
+        await hass.services.async_call(
+            "todo", "add_item", {"item": item, "description": text}, target={"entity_id": entity}, blocking=True
+        )
+    return {"item": item, "line": text.split("\n", 1)[0]} if call.return_response else None
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
+    async def add_feedback(call: ServiceCall) -> ServiceResponse:
+        return await _add_feedback(hass, call)
+
+    hass.services.async_register(
+        DOMAIN, "add_feedback", add_feedback,
+        schema=vol.Schema({vol.Required("feature"): cv.string, vol.Required("note"): vol.All(cv.string, vol.Length(min=1, max=500))}),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     for name, (schema, handler) in SERVICES.items():
 
         def make(handler: Handler) -> Callable[[ServiceCall], ServiceResponse]:

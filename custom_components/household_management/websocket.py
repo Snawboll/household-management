@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant, callback
 import voluptuous as vol
 
 from .const import DOMAIN
+from .features import FEATURES
 from .people import people
 
 
@@ -53,6 +54,8 @@ def snapshot(manager) -> dict[str, Any]:
             ({"label_id": i, **info} for i, info in label_info.items()), key=lambda x: x["name"].casefold()
         ),
         "people": people(manager.hass),
+        # BR-FEAT-02: switched-on features, for the card to draw their parts.
+        "features": [{"id": f, "name": FEATURES[f].name} for f in sorted(manager.features)],
     }
 
 

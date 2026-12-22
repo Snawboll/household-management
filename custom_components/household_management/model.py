@@ -300,6 +300,7 @@ class HouseholdModel:
         self._today = today
         self._fire = fire or (lambda _e, _d: None)
         self.routine_check: Callable[[str], bool] | None = None
+        self.features: frozenset[str] = frozenset()  # switched-on optional features (BR-FEAT)
 
     def _ts(self) -> str:
         return self._now().isoformat()

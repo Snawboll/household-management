@@ -1,0 +1,104 @@
+"""Feature switches and feedback (BR-FEAT), with a made-up feature to switch."""
+
+from __future__ import annotations
+
+from homeassistant.core import Context
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.util import dt as dt_util
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.household_management.const import DOMAIN
+from custom_components.household_management.features import FEATURES, Feature
+from custom_components.household_management.websocket import snapshot
+
+
+@pytest.fixture
+def demo(monkeypatch):
+    monkeypatch.setitem(FEATURES, "demo", Feature("Demo", "A made-up feature for the tests."))
+
+
+@pytest.fixture
+async def feedback_list(hass, tmp_path):
+    hass.config.config_dir = str(tmp_path)  # Local To-do keeps its list in .storage
+    (tmp_path / ".storage").mkdir()
+    todo = MockConfigEntry(domain="local_todo", data={"todo_list_name": "Jobs feedback", "storage_key": "jobs_feedback"})
+    todo.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(todo.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("todo.jobs_feedback")
+    return "todo.jobs_feedback"
+
+
+async def _switch(hass, entry, **values):
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(flow["flow_id"], values)
+    await hass.async_block_till_done()
+    return result
+
+
+async def _items(hass, entity="todo.jobs_feedback"):
+    r = await hass.services.async_call("todo", "get_items", {}, target={"entity_id": entity},
+                                       blocking=True, return_response=True)
+    return {i["summary"]: i.get("description") for i in r[entity]["items"]}
+
+
+async def test_configure_switches_features(hass, demo, entry):  # BR-FEAT-01/02
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    assert flow["type"] == "form" and flow["step_id"] == "init"
+    fields = {str(k): k for k in flow["data_schema"].schema}
+    assert fields["demo"].default() is False  # everything starts off
+    assert fields["feedback_list"].default() == "todo.jobs_feedback"
+    assert entry.runtime_data.features == frozenset()
+    assert snapshot(entry.runtime_data)["features"] == []
+
+    await _switch(hass, entry, demo=True, feedback_list="todo.other")
+    assert entry.options == {"features": ["demo"], "feedback_list": "todo.other"}
+    manager = entry.runtime_data  # reloaded with the switch on
+    assert manager.features == frozenset({"demo"}) and manager.model.features == frozenset({"demo"})
+    assert manager.feedback_list == "todo.other"
+    assert snapshot(manager)["features"] == [{"id": "demo", "name": "Demo"}]
+
+    # Off again: nothing is deleted, the feature just isn't on.
+    await call(hass, "add_job", name="Mop", every_days=7)
+    await _switch(hass, entry, demo=False)
+    assert entry.runtime_data.features == frozenset() and entry.runtime_data.model.find_job("Mop")
+
+
+async def test_feature_actions_refuse_while_off(hass, demo, entry):  # BR-FEAT-03
+    with pytest.raises(ServiceValidationError, match="Demo is switched off"):
+        entry.runtime_data.require("demo")
+    await _switch(hass, entry, demo=True)
+    entry.runtime_data.require("demo")  # no error
+
+
+async def test_feedback_goes_to_the_list(hass, demo, entry, feedback_list, hass_admin_user):  # BR-FEAT-04
+    hass.states.async_set("person.sam", "home", {"friendly_name": "Sam", "user_id": hass_admin_user.id})
+    sam = Context(user_id=hass_admin_user.id)
+    day = dt_util.now()
+    today = f"{day.day} {day:%b}"
+    await hass.services.async_call("todo", "add_item", {"item": "Demo", "description": "1 Jan, Alex: first look"},
+                                   target={"entity_id": feedback_list}, blocking=True)
+
+    r = await hass.services.async_call(DOMAIN, "add_feedback", {"feature": "demo", "note": "Works  well\nmostly"},
+                                       blocking=True, return_response=True, context=sam)
+    assert r == {"item": "Demo", "line": f"{today}, Sam: Works well mostly"}
+    await hass.services.async_call(DOMAIN, "add_feedback", {"feature": "Feature switches", "note": "Easy to find"},
+                                   blocking=True, context=sam)
+    items = await _items(hass)
+    # Newest first, one line each; a missing item is added.
+    assert items["Demo"] == f"{today}, Sam: Works well mostly\n1 Jan, Alex: first look"
+    assert items["Feature switches"] == f"{today}, Sam: Easy to find"
+    # No person for the login: the user's name, else "Someone".
+    await hass.services.async_call(DOMAIN, "add_feedback", {"feature": "Demo", "note": "From the automation"}, blocking=True)
+    assert (await _items(hass))["Demo"].startswith(f"{today}, Someone: From the automation\n")
+
+    with pytest.raises(ServiceValidationError, match="isn't a feature"):
+        await hass.services.async_call(DOMAIN, "add_feedback", {"feature": "Teleport", "note": "x"}, blocking=True)
+    await _switch(hass, entry, feedback_list="todo.missing")
+    with pytest.raises(ServiceValidationError, match="todo.missing isn't there"):
+        await hass.services.async_call(DOMAIN, "add_feedback", {"feature": "Demo", "note": "x"}, blocking=True)
+
+
+async def call(hass, service, **data):
+    return await hass.services.async_call(DOMAIN, service, data, blocking=True)

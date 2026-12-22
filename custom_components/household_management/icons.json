@@ -74,6 +74,9 @@
     },
     "snooze_job": {
       "service": "mdi:alarm-snooze"
+    },
+    "add_feedback": {
+      "service": "mdi:comment-quote-outline"
     }
   }
 }

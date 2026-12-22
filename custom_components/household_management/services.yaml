@@ -411,3 +411,16 @@ end_session:
       example: "Saturday morning"
       selector:
         text:
+add_feedback:
+  fields:
+    feature:
+      required: true
+      example: "Undo a Done"
+      selector:
+        text:
+    note:
+      required: true
+      example: "Handy after a mis-tap"
+      selector:
+        text:
+          multiline: true

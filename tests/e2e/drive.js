@@ -69,6 +69,8 @@ if (timezoneId) process.env.TZ = timezoneId; // dates worked out here match HA's
   // Jobs are grouped by room by default, in area name order, "No room" last (BR-JOB-05).
   await expect(/By room/, "loaded");
   await expect(/No room/, "no-room group");
+  // BR-FEAT-02: no feature on, so no Feedback button.
+  if (await card.locator("#feedback").isVisible()) throw new Error("Feedback shown with every feature off");
   // BR-UI-05: a new browser shows routines only when due, and the Filter button counts it;
   // outside the Filter panel there are only the label pills. The shower screen isn't due yet.
   if (await card.locator("#body select").count()) throw new Error("a filter list outside the Filter panel");

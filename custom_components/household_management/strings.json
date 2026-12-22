@@ -500,6 +500,20 @@
           "description": "The session's name. Can be left out when only one session is open."
         }
       }
+    },
+    "add_feedback": {
+      "name": "Add feedback",
+      "description": "Add a dated note about an optional feature to the feedback list chosen under Configure: one item per feature, newest note first.",
+      "fields": {
+        "feature": {
+          "name": "Feature",
+          "description": "The feature's name or id, or Feature switches for the switches themselves."
+        },
+        "note": {
+          "name": "Note",
+          "description": "What you think, up to 500 characters."
+        }
+      }
     }
   },
   "selector": {
@@ -515,6 +529,25 @@
     "room_projects_removed": {
       "title": "Room projects have been replaced by sticky sessions",
       "description": "Household Management 0.9.0 removed room projects. Each room's tasks are now ad hoc jobs in that room, and a room project in progress became a sticky session.\n\nThese entities are gone: {entities}.\n\nAutomations and scripts that used them: {used_by}.\n\nDashboard cards with `show: rooms` now show sticky sessions. Update anything listed above, then ignore this message."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Features",
+        "description": "Optional features to try out, all off to start with. Use the Feedback button on the jobs card to say how they're going.",
+        "data": {
+          "feedback_list": "Feedback list"
+        },
+        "data_description": {
+          "feedback_list": "The to-do list notes from the card's Feedback button go to: one item per feature."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "feature_off": {
+      "message": "{feature} is switched off. Turn it on under the integration's Configure."
     }
   }
 }

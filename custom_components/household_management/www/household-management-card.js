@@ -24,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.24.0";
+const VERSION = "0.25.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -461,6 +461,7 @@ class HouseholdManagementCard extends HTMLElement {
       <style>${STYLE}</style>
       <ha-card>
         <div class="top"><div class="title" id="title">Jobs</div>
+          <button class="btn small" id="feedback" data-action="feedback" hidden title="Say how the features you've switched on are going">Feedback</button>
           <button class="btn small" id="new-session" data-action="new-session" hidden>＋ Session</button>
           <button class="btn small" id="new-job" data-action="new-job">＋ Job</button></div>
         <div class="search" id="search" hidden><input type="search" id="q" placeholder="Search jobs" aria-label="Search jobs" autocomplete="off" enterkeyhint="search"></div>
@@ -634,6 +635,7 @@ class HouseholdManagementCard extends HTMLElement {
     this.shadowRoot.getElementById("title").textContent = this._title(show);
     this.shadowRoot.getElementById("new-job").hidden = !regular;
     this.shadowRoot.getElementById("new-session").hidden = show !== "session" && show !== "rooms";
+    this.shadowRoot.getElementById("feedback").hidden = !(d.features || []).length; // BR-FEAT-04
     let html = "";
     if (picking) {
       html += `<div class="pickbar"><span>Adding to <b>${esc(picking.name)}</b> · ${plural(picking.total, "job")}</span>
@@ -863,6 +865,32 @@ class HouseholdManagementCard extends HTMLElement {
         <button class="sg-b ok" data-action="done" data-id="${esc(j.id)}" title="${j.stage_count ? esc(j.stage_name) : "Done"}" aria-label="Done: ${esc(j.name)}">✓</button></div>`;
     }
     root.getElementById("body").innerHTML = html;
+  }
+
+  _has(feature) {
+    // BR-FEAT-02: whether an optional feature is switched on.
+    return (this._data?.features || []).some((f) => f.id === feature);
+  }
+
+  _feedbackSheet(pick) {
+    // BR-FEAT-04: a note on a switched-on feature (or the switches) for the feedback list.
+    const options = [...(this._data.features || []).map((f) => f.name), "Feature switches"];
+    const chosen = pick || this._fbPick || options[0];
+    this._fbPick = chosen;
+    this._picker = null;
+    this._detailFor = null;
+    this._stagesFor = null;
+    const note = this.shadowRoot.getElementById("f-feedback")?.value || "";
+    this.shadowRoot.getElementById("dlg").innerHTML = `
+      <h2>Feedback</h2>
+      <div class="sub">How's it going? It's added to your feedback list, with the date and your name.</div>
+      <div class="line pick-line">${options.map((o) =>
+        `<button class="btn small ${o === chosen ? "primary" : ""}" data-action="feedback-pick" data-feature="${esc(o)}" aria-pressed="${o === chosen}">${esc(o)}</button>`).join("")}</div>
+      <label for="f-feedback">Note</label>
+      <textarea id="f-feedback" maxlength="500" placeholder="What works, what doesn't">${esc(note)}</textarea>
+      <div class="row2"><button class="btn" data-action="close">Cancel</button>
+        <button class="btn primary" data-action="feedback-save">Save</button></div>`;
+    this.shadowRoot.getElementById("sheet").hidden = false;
   }
 
   _picking() {
@@ -1240,6 +1268,20 @@ class HouseholdManagementCard extends HTMLElement {
         if (r) {
           this._toast(`${r.name} due ${fmtDay(r.next_due)}`);
           this._detailSheet(id);
+        }
+        return;
+      }
+      case "feedback":
+        this._fbPick = null;
+        return this._feedbackSheet();
+      case "feedback-pick":
+        return this._feedbackSheet(el.dataset.feature);
+      case "feedback-save": {
+        const note = v("#f-feedback").trim();
+        if (!note) return this._toast("Write a note first");
+        if (await this._call("add_feedback", { feature: this._fbPick, note })) {
+          this._closeSheet();
+          this._toast("Thanks, noted");
         }
         return;
       }

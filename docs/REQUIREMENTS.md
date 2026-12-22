@@ -147,6 +147,17 @@ Linking to shopping and finance is done in HA automations on these events, not i
 | BR-UI-16 | **Label pills.** Next to the Filter button, every label on any job is a pill in its HA colour. One tap shows only that label's jobs; a second tap shows everything again. Only one label at a time. |
 | BR-UI-17 | **Suggest a job** (`show: suggest`, one row for a hub dashboard, no header): "Next" and the job to do now, with its estimate and why it's up ("📋 In <session>", or when it's due). First come the jobs not yet ticked in an open session, due or not (a session is a list of what to do now), ordinary sessions before room sessions; then the rest that are to do (due, needed or in progress). Either way: not waiting on a stage, the signed-in person's (BR-JOB-11) or nobody's, or anyone's on a login with no person; most overdue (or longest raised) first, jobs with no estimate ("time unknown") after. A tap on the job opens its details; **↻** shows the next one, **▶** starts its timer and opens its details, **✓** marks it done (one stage of a staged job, BR-STAGE-05). "Nothing to do. Nice." when there's none. |
 
+## Feature switches (BR-FEAT)
+
+Optional features are tried out behind a switch, then either become part of the integration (the switch goes) or are dropped.
+
+| ID | Requirement |
+|---|---|
+| BR-FEAT-01 | The integration's **Configure** is one page: a switch for each optional feature, all off to start with, and the **feedback list** (a to-do list entity, `todo.jobs_feedback` unless changed). Saving reloads the integration. |
+| BR-FEAT-02 | With every switch off, everything behaves as if the features didn't exist. A switched-off feature's fields stay on the jobs (nothing is deleted) but are ignored and not shown. The card's snapshot lists the features that are on (`features`, id and name), and the card draws a feature's parts only then. |
+| BR-FEAT-03 | A feature's actions are always there but refuse while it's off: "<Feature> is switched off. Turn it on under the integration's Configure." |
+| BR-FEAT-04 | **Feedback**: `add_feedback` (feature: id or name, or "Feature switches"; note, up to 500 characters) adds a line "<day> <Mon>, <person>: <note>" (the person for the signed-in user, else the user's name, else "Someone"; the note on one line) to the top of that feature's item in the feedback list, adding the item if it isn't there. A feature that doesn't exist, or a feedback list that isn't there, is refused. While any feature is on, the card's header has **Feedback**: pick a switched-on feature or Feature switches, write a note, **Save** ("Thanks, noted"). Ticking an item in the list is up to the household (happy with it); nothing reads it. |
+
 ## Data (NFR)
 | ID | Requirement |
 |---|---|

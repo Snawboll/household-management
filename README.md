@@ -51,13 +51,20 @@ ready), `set_stages`, `raise_job`, `fresh_start`,
 `skip_job`, `snooze_job`, `set_due_date` (a date on any job until it's next done), `assign_job` (who's doing it
 next time), `start_session`
 (`sticky` and `room` for a room's session), `rename_session`, `add_to_session`, `remove_from_session`,
-`set_session_job`, `end_session`. `complete_job`, `complete_stage`, `set_stages`, `raise_job`, `skip_job`,
+`set_session_job`, `end_session`, `add_feedback`. `complete_job`, `complete_stage`, `set_stages`, `raise_job`, `skip_job`,
 `snooze_job`, `set_due_date` and `assign_job` take `label` in place of `job`, and then act on every job with that label.
 See *Developer tools → Actions* for their fields.
 
 For example, a dishwasher job with stages Fill, Put on, Empty can follow the machine: when it starts,
 `complete_stage` with `stage: Put on` and `hold_stage` with `reason: Dishwasher running` and `until` its finish
 time; when it finishes, `release_stage`, and the job shows Empty as ready.
+
+### Optional features
+
+*Configure* on the integration has a switch for each optional feature, all off to start with, and the
+to-do list feedback goes to (`todo.jobs_feedback` unless changed). While a feature is on, the card's
+**Feedback** button adds a dated note to that feature's item in the list. A feature either becomes a
+normal part of the integration or is dropped once it has been tried; there are none yet.
 
 ## The card
 

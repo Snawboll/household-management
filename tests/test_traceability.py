@@ -61,3 +61,13 @@ def test_tests_name_only_real_requirements():
 def test_ids_are_unique():
     ids = _spec_ids()
     assert len(ids) == len(set(ids)), "an ID is used twice in the spec"
+
+
+def test_every_feature_is_tested_switched_off():
+    """BR-FEAT-02: each feature has a test showing it changes nothing while off, marked
+    `feature off: <id>` in a comment or case name."""
+    from custom_components.household_management.features import FEATURES
+
+    text = "".join(p.read_text() for p in (ROOT / "tests").rglob("*") if p.suffix in (".py", ".js"))
+    missing = [f for f in FEATURES if f"feature off: {f}" not in text]
+    assert not missing, f"no test shows these features changing nothing while off: {missing}"

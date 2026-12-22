@@ -1,1 +1,2 @@
 pytest-homeassistant-custom-component
+ical  # Local To-do, for the feedback list tests
