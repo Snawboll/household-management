@@ -24,7 +24,7 @@
  * #sheet (dialogs) · #toast.
  */
 
-const VERSION = "0.27.0";
+const VERSION = "0.28.0";
 const DOMAIN = "household_management";
 const SOON_DAYS = 7; // "Coming up" shows jobs due within a week
 const ONCE_KEEP_DAYS = 7; // a done once-off job goes this many days later (BR-ONCE-03)
@@ -574,6 +574,24 @@ class HouseholdManagementCard extends HTMLElement {
     }
   }
 
+  async _tick(id) {
+    // BR-STAGE-05: the tick does the current stage; the last stage completes the job.
+    const job = this._data.jobs.find((j) => j.id === id);
+    const staged = !!job?.stage_count;
+    const r = await this._call(staged ? "complete_stage" : "complete_job", { job: id });
+    if (!r) return false;
+    if (staged && r.stage_number !== 1) this._toast(`✓ ${job.stage_name} · next: ${r.stage_name}`);
+    else this._doneToast(job?.name, r);
+    return true;
+  }
+
+  async _raise(id) {
+    const job = this._data.jobs.find((j) => j.id === id);
+    if (!(await this._call("raise_job", { job: id }))) return false;
+    this._toast(`${job?.name || "Job"} raised: it needs doing`);
+    return true;
+  }
+
   _toast(message, undoId = null) {
     // BR-UNDO-04: a Done that can be undone says so, with Undo, for a little longer.
     const el = this.shadowRoot.getElementById("toast");
@@ -815,7 +833,7 @@ class HouseholdManagementCard extends HTMLElement {
     return list.length ? `<div class="strip ${cls}">${list.map((j) => this._tile(j, showRoom)).join("")}</div>` : "";
   }
 
-  _tile(j, showRoom = true) {
+  _tile(j, showRoom = true, extra = "") {
     // BR-UI-11: every job is a compact tile: a coloured left edge for its status, the
     // name (and owner) on one line, one status line, and the tick on the right. Notes,
     // materials, labels and the rest are on its details, a tap on the name away.
@@ -855,7 +873,7 @@ class HouseholdManagementCard extends HTMLElement {
       <div class="main" data-action="job-details" data-id="${esc(j.id)}" role="button" tabindex="0">
         <div class="name ${gone ? "done-name" : ""}">${this._tileName(j)}${this._initials(who(j))}</div>
         <div class="sub ${j.overdue ? "late" : ""}">${bits.join(" · ")}</div></div>
-      ${right}</div>`;
+      ${extra}${right}</div>`;
   }
 
   // ------------------------------------------------------------- sessions (BR-SES)
@@ -1121,16 +1139,8 @@ class HouseholdManagementCard extends HTMLElement {
           // private mode or storage blocked: the choice just isn't remembered
         }
         return this._render();
-      case "done": {
-        // BR-STAGE-05: the tick does the current stage; the last stage completes the job.
-        const job = this._data.jobs.find((j) => j.id === id);
-        const staged = !!job?.stage_count;
-        const r = await this._call(staged ? "complete_stage" : "complete_job", { job: id });
-        if (!r) return;
-        if (staged && r.stage_number !== 1) return this._toast(`✓ ${job.stage_name} · next: ${r.stage_name}`);
-        this._doneToast(job?.name, r);
-        return;
-      }
+      case "done":
+        return this._tick(id);
       case "finish": {
         // The whole job, whatever stage it's on (BR-STAGE-05).
         const job = this._data.jobs.find((j) => j.id === id);
@@ -1178,11 +1188,8 @@ class HouseholdManagementCard extends HTMLElement {
         if (r && r.stage_number === 1 && !r.stage_ticks?.length) this._doneToast(job?.name, r);
         return;
       }
-      case "raise": {
-        const job = this._data.jobs.find((j) => j.id === id);
-        if (await this._call("raise_job", { job: id })) this._toast(`${job?.name || "Job"} raised: it needs doing`);
-        return;
-      }
+      case "raise":
+        return this._raise(id);
       case "new-job":
         return this._jobSheet(null);
       case "job-details":
@@ -1835,6 +1842,239 @@ class HouseholdManagementCard extends HTMLElement {
     this.shadowRoot.getElementById("dlg").innerHTML = "";
   }
 }
+
+// ----------------------------------------------------------- card API v1 (BR-API)
+// docs/CARD_API.md: <household-job-tile> and HouseholdJobTile.openJob, for other cards.
+// They reuse the card's own tile, actions and sheets, so they can't drift from the Jobs tab.
+
+// One subscription per connection, shared by every tile and the page's sheet host.
+const API_STORE = { conn: null, unsub: null, data: null, listeners: new Set(), waiters: [], closing: null };
+
+function apiListen(hass, fn) {
+  const s = API_STORE;
+  clearTimeout(s.closing);
+  if (s.conn !== hass.connection) {
+    if (s.unsub) Promise.resolve(s.unsub).then((u) => u && u()).catch(() => {});
+    Object.assign(s, { conn: hass.connection, data: null, unsub: null });
+    s.unsub = hass.connection.subscribeMessage((data) => {
+      s.data = data;
+      for (const l of [...s.listeners]) l(data);
+      for (const w of s.waiters.splice(0)) w(data);
+    }, { type: `${DOMAIN}/subscribe` }).catch(() => null);
+  }
+  s.listeners.add(fn);
+  if (s.data) fn(s.data);
+  return () => {
+    s.listeners.delete(fn);
+    if (!s.listeners.size) {
+      s.closing = setTimeout(() => {
+        if (s.listeners.size || !s.unsub) return;
+        Promise.resolve(s.unsub).then((u) => u && u()).catch(() => {});
+        Object.assign(s, { conn: null, unsub: null, data: null });
+      }, 5000);
+    }
+  };
+}
+
+function apiData(hass) {
+  // The latest snapshot, waiting for the first one if there's none yet (10 s at most).
+  const s = API_STORE;
+  if (s.conn === hass.connection && s.data) return Promise.resolve(s.data);
+  return new Promise((resolve) => {
+    const stop = apiListen(hass, () => {});
+    const t = setTimeout(() => resolve(null), 10000);
+    s.waiters.push((d) => {
+      clearTimeout(t);
+      resolve(d);
+    });
+    setTimeout(stop, 0);
+  });
+}
+
+// The details sheet, the stage checklist and the messages, drawn once per page at the
+// top of the document, so the card a tile sits in can't clip them.
+class HouseholdJobHost extends HouseholdManagementCard {
+  static get(hass) {
+    let host = document.querySelector("household-job-host");
+    if (!host) {
+      host = document.createElement("household-job-host");
+      document.body.appendChild(host);
+    }
+    host.setConfig({});
+    host.hass = hass;
+    return host;
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._built) {
+      this._built = true;
+      this.shadowRoot.innerHTML = `<style>${STYLE}</style>
+        <div class="sheet" id="sheet" hidden><div class="dlg" id="dlg"></div></div>
+        <div class="toast" id="toast" hidden></div>`;
+      const root = this.shadowRoot;
+      root.addEventListener("click", (e) => this._onClick(e));
+      root.addEventListener("change", (e) => {
+        if (e.target.dataset.change) this._action(e.target.dataset.change, e.target);
+      });
+      root.getElementById("sheet").addEventListener("click", (e) => {
+        if (e.target.id === "sheet") this._closeSheet();
+      });
+    }
+    if (this._stop && this._conn !== hass.connection) this._stop();
+    if (!this._stop || this._conn !== hass.connection) {
+      this._conn = hass.connection;
+      this._stop = apiListen(hass, (d) => this._update(d));
+    }
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  connectedCallback() {}
+
+  disconnectedCallback() {}
+
+  _render() {}
+}
+
+class HouseholdJobTile extends HouseholdManagementCard {
+  static get apiVersion() {
+    return 1;
+  }
+
+  static get observedAttributes() {
+    return ["job-id", "variant", "actions", "snooze-days"];
+  }
+
+  // Opens the job's details sheet on this page, as the Jobs tab does.
+  static async openJob(hass, jobId) {
+    if (!hass?.connection) return false;
+    const data = await apiData(hass);
+    if (!data?.jobs?.some((j) => j.id === jobId)) return false;
+    const host = HouseholdJobHost.get(hass);
+    host._data = data;
+    host._detailSheet(jobId);
+    return true;
+  }
+
+  constructor() {
+    super();
+    this._config = {};
+    this.shadowRoot.innerHTML = `<style>${STYLE} :host{display:block;min-width:0} .strip{display:block;margin:0} .tick{width:36px;height:36px} .tick.snooze{font-size:1em;color:var(--secondary-text-color)}</style><div id="body"></div>`;
+    this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
+    this.shadowRoot.addEventListener("keydown", (e) => {
+      if ((e.key === "Enter" || e.key === " ") && e.target.getAttribute("role") === "button" && e.target.dataset.action) {
+        e.preventDefault();
+        this._action(e.target.dataset.action, e.target);
+      }
+    });
+  }
+
+  setConfig() {}
+
+  set hass(hass) {
+    this._hass = hass;
+    if (this.isConnected) this._listen();
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  connectedCallback() {
+    if (this._hass) this._listen();
+  }
+
+  disconnectedCallback() {
+    if (this._stop) this._stop();
+    this._stop = null;
+  }
+
+  attributeChangedCallback() {
+    this._render();
+  }
+
+  _listen() {
+    if (this._stop && this._conn === this._hass.connection) return;
+    if (this._stop) this._stop();
+    this._conn = this._hass.connection;
+    this._stop = apiListen(this._hass, (d) => {
+      this._data = d;
+      this._render();
+    });
+  }
+
+  _snoozeDays() {
+    const n = Math.round(Number(this.getAttribute("snooze-days")));
+    return n >= 1 && n <= 30 ? n : 3;
+  }
+
+  _render() {
+    const body = this.shadowRoot.getElementById("body");
+    const j = this._data?.jobs?.find((x) => x.id === this.getAttribute("job-id"));
+    this.toggleAttribute("missing", !j);
+    if (!j) {
+      body.innerHTML = "";
+      return;
+    }
+    const words = (this.getAttribute("actions") || "").split(/\s+/);
+    // Snooze needs a due date (a repeat has one); a done once-off job has nothing to snooze.
+    const snooze = words.includes("snooze") && j.next_due && !(j.kind === "once" && j.status === "done")
+      ? `<button class="tick snooze" data-action="tile-snooze" data-id="${esc(j.id)}" title="Snooze ${plural(this._snoozeDays(), "day")}" aria-label="Snooze ${esc(j.name)} ${plural(this._snoozeDays(), "day")}">${this._icon("mdi:alarm-snooze", "💤")}</button>`
+      : "";
+    const routine = this.getAttribute("variant") === "routine" ? "routines" : "";
+    body.innerHTML = `<div class="strip ${routine}">${this._tile(j, false, snooze)}</div>`;
+  }
+
+  _host() {
+    const host = HouseholdJobHost.get(this._hass);
+    if (this._data) host._data = this._data;
+    return host;
+  }
+
+  _toast(message, undoId = null) {
+    this._host()._toast(message, undoId);
+  }
+
+  _emit(action, phase) {
+    this.dispatchEvent(new CustomEvent("household-job-action", {
+      bubbles: true, composed: true, detail: { job_id: this.getAttribute("job-id"), action, phase },
+    }));
+  }
+
+  async _action(action, el) {
+    const id = el.dataset.id;
+    const job = this._data?.jobs?.find((j) => j.id === id);
+    const run = async (name, fn) => {
+      this._emit(name, "start");
+      this._emit(name, (await fn()) ? "done" : "error");
+    };
+    switch (action) {
+      case "done":
+        return run(job?.stage_count ? "stage" : "done", () => this._tick(id));
+      case "raise":
+        return run("raise", () => this._raise(id));
+      case "tile-snooze":
+        return run("snooze", async () => {
+          const days = this._snoozeDays();
+          const r = await this._call("snooze_job", { job: id, days });
+          if (r) this._toast(`${job?.name || "Job"} snoozed ${plural(days, "day")}`);
+          return !!r;
+        });
+      case "job-details":
+        return this._host()._detailSheet(id);
+      case "stages":
+        return this._host()._stageSheet(id);
+      default:
+        return undefined;
+    }
+  }
+}
+
+if (!customElements.get("household-job-host")) customElements.define("household-job-host", HouseholdJobHost);
+if (!customElements.get("household-job-tile")) customElements.define("household-job-tile", HouseholdJobTile);
 
 if (!customElements.get("household-management-card")) {
   customElements.define("household-management-card", HouseholdManagementCard);

@@ -1,2 +1,5 @@
-pytest-homeassistant-custom-component
-ical  # Local To-do, for the feedback list tests
+# Pinned to versions that work together: newer habluetooth (10.x) drops a function
+# the HA test plugin patches at setup, and every test errors before it runs.
+pytest-homeassistant-custom-component==0.13.375
+habluetooth==7.3.0
+ical==14.3.0  # Local To-do, for the feedback list tests

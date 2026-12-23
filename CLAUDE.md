@@ -25,6 +25,7 @@ tests, docs or commit messages. Tests use `person.alex` and `person.sam`.
 | `www/household-management-card.js` | The card: one web component, no build step. Filter and lane rules are pure functions near the top (`matchesFilter`, `laneJobs`), exposed as `customElements.get("household-management-card").logic`. |
 | `tests/e2e/logic.js` | The card's pure rules, case by case (`tests/test_card_logic.py` runs it). |
 | `tests/e2e/drive.js` | The card driven in Chromium against a fake `hass` (`tests/test_card_e2e.py`). Set `HM_SCREENSHOTS=<dir>` for screenshots. |
+| `tests/e2e/api.js` | The card API (`<household-job-tile>`, `openJob`) as another card uses it. |
 
 ## Checks
 
@@ -43,6 +44,10 @@ Look at the screenshots after any change to the card.
    and the log is clean) is done only when the owner asks. Taking a full HA backup is the owner's call.
 
 ## Rules
+
+- `docs/INTEGRATION_API.md` and `docs/CARD_API.md` are promises to other integrations and cards (a day planner
+  uses both). Don't remove, rename or change the meaning of anything they list without raising their version;
+  adding is fine.
 
 - No pull requests unless asked.
 - Storage stays minor version 4: new job fields go in `JOB_DEFAULTS`, filled in by `normalise`.

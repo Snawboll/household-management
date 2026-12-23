@@ -108,6 +108,12 @@ then the most overdue), with ↻ for another, ▶ to start its timer and ✓ for
 
 The full behaviour is in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 
+### Using it from other cards and integrations
+
+Other integrations can rely on what [docs/INTEGRATION_API.md](docs/INTEGRATION_API.md) lists: the entities, their
+attributes, the actions and the events. Other cards can draw a job with `<household-job-tile>` and open its details with
+`openJob`, as [docs/CARD_API.md](docs/CARD_API.md) describes. Both are versioned; anything else may change.
+
 ### Upgrading from 0.6 or earlier
 
 0.9.0 drops room projects. Each room task becomes an idle ad hoc job in its room, and a room project

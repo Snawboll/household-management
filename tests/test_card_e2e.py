@@ -156,3 +156,20 @@ async def test_card_with_features_on(socket_enabled, hass, entry, aiohttp_client
     assert items["Demo"].endswith(": Handy so far") and items["Feature switches"].endswith(": Easy to find")
     mop = hass.states.get("sensor.mop").attributes
     assert mop["schedule_rule"] == "FREQ=WEEKLY;BYDAY=TU" and len(mop["active_months"]) == 1
+
+
+async def test_card_api(socket_enabled, hass, entry, aiohttp_client, hass_access_token, tmp_path):
+    # BR-API-01..05: <household-job-tile> and openJob, as another card uses them.
+    for data in ({"name": "Mop", "every_days": 7}, {"name": "Water plants", "every_days": 3},
+                 {"name": "Fix tap", "kind": "adhoc", "raised": False}):
+        await hass.services.async_call(DOMAIN, "add_job", data, blocking=True)
+    model = entry.runtime_data.model
+    out = Path(os.environ.get("HM_SCREENSHOTS", tmp_path))
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "api-jobs.json").write_text(json.dumps({j["name"]: j["id"] for j in model.jobs}))
+    before = model.next_due(model.find_job("Mop"))
+
+    await _drive("api.js", hass, aiohttp_client, hass_access_token, tmp_path)
+
+    assert model.next_due(model.find_job("Mop")) > before  # snoozed by a day
+    assert model.find_job("Water plants")["last_done"] and model.find_job("Fix tap")["raised"]

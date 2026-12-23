@@ -189,6 +189,17 @@ Optional features are tried out behind a switch, then either become part of the 
 | BR-SEASON-04 | Coming-due (BR-DUE-01) fires for the moved date. |
 | BR-SEASON-05 | Switched off: the months are kept but ignored, the attributes and editor chips aren't there, and setting them is refused (BR-FEAT-03). |
 
+## APIs for other integrations and cards (BR-API)
+
+| ID | Requirement |
+|---|---|
+| BR-API-01 | The card's script defines `<household-job-tile>` with `apiVersion` 1 and a static `openJob`, as `docs/CARD_API.md` says. A change that could break a user of it raises the version. |
+| BR-API-02 | The tile draws one job (by `job-id`) with the Jobs tab's own tile, `variant="routine"` as a routine; a job it can't find sets `missing` and draws nothing. All tiles on a page share one subscription. |
+| BR-API-03 | The tile's tick, Raise and Snooze (`actions="snooze"`, by `snooze-days`, only on a job with a due date) do what the Jobs tab does, and fire `household-job-action` with `{job_id, action, phase}`: `start` on the tap, then `done` or `error`. |
+| BR-API-04 | The tile's name opens the Jobs tab's details sheet (with Edit), drawn at the top of the page so the card around the tile can't clip it. |
+| BR-API-05 | `openJob(hass, jobId)` opens that sheet without a tile, resolving `true`, or `false` for no such job. |
+| BR-API-06 | `docs/INTEGRATION_API.md` (version 1) lists the entities, how to find them, the job and session sensors' attributes, the actions and the events other integrations may rely on; a test fails if any of them goes. |
+
 ## Data (NFR)
 | ID | Requirement |
 |---|---|
